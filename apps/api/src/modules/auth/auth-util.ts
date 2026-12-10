@@ -6,23 +6,61 @@ export const COOKIE = 'citacs_sessao';
 export const SESSAO_HORAS = 12;
 export const SENHA_MINIMA = 12;
 
-const scryptAsync = (senha: string, salt: Buffer, tamanho: number) =>
-  new Promise<Buffer>((ok, erro) => scrypt(senha, salt, tamanho, (e, h) => (e ? erro(e) : ok(h))));
+/**
+ * Parâmetros do scrypt (OWASP Password Storage Cheat Sheet): N=2^15, r=8, p=3
+ * (~32 MiB por hash, sem dependência nativa). O padrão antigo do Node
+ * (N=2^14, r=8, p=1) fica abaixo do mínimo da OWASP; hashes nesse formato
+ * ainda conferem e são refeitos no próximo login certo (ver precisaRehash).
+ */
+const SCRYPT = { ln: 15, r: 8, p: 3 };
+const LEGADO = { ln: 14, r: 8, p: 1 };
+const TAMANHO = 64;
 
-/** Formato: `scrypt$<salt base64>$<hash base64>`. */
+const scryptAsync = (senha: string, salt: Buffer, ln: number, r: number, p: number) =>
+  new Promise<Buffer>((ok, erro) =>
+    scrypt(senha, salt, TAMANHO, { N: 2 ** ln, r, p, maxmem: 256 * 2 ** ln * r }, (e, h) => (e ? erro(e) : ok(h))),
+  );
+
+/** Formato: `scrypt$ln=15,r=8,p=3$<salt base64>$<hash base64>` (legado: `scrypt$<salt>$<hash>`). */
 export async function gerarHash(senha: string): Promise<string> {
   const salt = randomBytes(16);
-  const hash = await scryptAsync(senha, salt, 64);
-  return `scrypt$${salt.toString('base64')}$${hash.toString('base64')}`;
+  const hash = await scryptAsync(senha, salt, SCRYPT.ln, SCRYPT.r, SCRYPT.p);
+  return `scrypt$ln=${SCRYPT.ln},r=${SCRYPT.r},p=${SCRYPT.p}$${salt.toString('base64')}$${hash.toString('base64')}`;
+}
+
+/** Lê os parâmetros do hash guardado; null se não for um hash scrypt válido. */
+function lerHash(guardado: string): { ln: number; r: number; p: number; salt: string; hash: string } | null {
+  const partes = (guardado ?? '').split('$');
+  if (partes[0] !== 'scrypt') return null;
+  if (partes.length === 3) return { ...LEGADO, salt: partes[1], hash: partes[2] };
+  if (partes.length !== 4) return null;
+  const m = /^ln=(\d{1,2}),r=(\d{1,2}),p=(\d{1,2})$/.exec(partes[1]);
+  if (!m) return null;
+  const [ln, r, p] = [+m[1], +m[2], +m[3]];
+  // Teto para um hash adulterado no banco não virar negação de serviço.
+  if (ln < 10 || ln > 16 || r < 1 || r > 8 || p < 1 || p > 4) return null;
+  return { ln, r, p, salt: partes[2], hash: partes[3] };
 }
 
 export async function conferirSenha(senha: string, guardado: string): Promise<boolean> {
-  const [alg, salt, hash] = guardado.split('$');
-  if (alg !== 'scrypt' || !salt || !hash) return false;
-  const esperado = Buffer.from(hash, 'base64');
-  if (esperado.length !== 64) return false;
-  return timingSafeEqual(await scryptAsync(senha, Buffer.from(salt, 'base64'), 64), esperado);
+  const h = lerHash(guardado);
+  if (!h || !h.salt || !h.hash) return false;
+  const esperado = Buffer.from(h.hash, 'base64');
+  if (esperado.length !== TAMANHO) return false;
+  return timingSafeEqual(await scryptAsync(senha, Buffer.from(h.salt, 'base64'), h.ln, h.r, h.p), esperado);
 }
+
+/** O hash guardado usa parâmetros mais fracos que os atuais: refazer no próximo login certo. */
+export function precisaRehash(guardado: string): boolean {
+  const h = lerHash(guardado);
+  return !h || h.ln < SCRYPT.ln || h.r < SCRYPT.r || h.p < SCRYPT.p;
+}
+
+/** Parece um hash nosso? Se não, é senha em texto puro (ou lixo) e precisa ser migrada. */
+export const ehHashScrypt = (guardado: string) => lerHash(guardado) !== null;
+
+/** Senha temporária (recuperação pelo administrador): vale 1 hora e um único login (OWASP Forgot Password). */
+export const TEMPORARIA_MINUTOS = 60;
 
 /** Token da sessão vai só no cookie; o banco guarda o sha256 dele. */
 export const novoToken = () => randomBytes(32).toString('base64url');

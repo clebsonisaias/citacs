@@ -1,6 +1,6 @@
-import { BadRequestException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, UnauthorizedException } from '@nestjs/common';
+import { BadRequestException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, UnauthorizedException } from '@nestjs/common';
 import { Pool } from 'pg';
-import { conferirSenha, gerarHash, hashToken, novoToken, Perfil, senhaFraca, SENHA_MINIMA, senhaTemporaria, SESSAO_HORAS } from './auth-util';
+import { conferirSenha, ehHashScrypt, gerarHash, hashToken, novoToken, Perfil, precisaRehash, senhaFraca, SENHA_MINIMA, senhaTemporaria, SESSAO_HORAS, TEMPORARIA_MINUTOS } from './auth-util';
 
 export interface Usuario {
   id: number;
@@ -9,6 +9,7 @@ export interface Usuario {
   perfil: Perfil;
   trocarSenha: boolean;
   senhaTemporariaExpiraEm?: string | null;
+  senhaTemporariaUsadaEm?: string | null;
 }
 
 const SCHEMA = `
@@ -26,6 +27,8 @@ CREATE TABLE IF NOT EXISTS usuarios (
 );
 -- Bancos já criados antes desta coluna: adiciona sem derrubar nada.
 ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_temporaria_expira_em timestamptz;
+-- Senha temporária de uso único (OWASP Forgot Password): marca o primeiro login com ela.
+ALTER TABLE usuarios ADD COLUMN IF NOT EXISTS senha_temporaria_usada_em timestamptz;
 CREATE TABLE IF NOT EXISTS sessoes (
   token_hash text PRIMARY KEY,
   usuario_id int NOT NULL REFERENCES usuarios(id) ON DELETE CASCADE,
@@ -48,62 +51,144 @@ CREATE TABLE IF NOT EXISTS tentativas_login (
   atualizado_em timestamptz NOT NULL DEFAULT now()
 );`;
 
-const CAMPOS = `u.id, u.login, u.nome, u.perfil, u.trocar_senha AS "trocarSenha", u.senha_temporaria_expira_em AS "senhaTemporariaExpiraEm"`;
+const CAMPOS = `u.id, u.login, u.nome, u.perfil, u.trocar_senha AS "trocarSenha", u.senha_temporaria_expira_em AS "senhaTemporariaExpiraEm", u.senha_temporaria_usada_em AS "senhaTemporariaUsadaEm"`;
 
 /** Limite de tentativas (M2): 5 erros por login e 30 por IP em 15 minutos. */
 const TENTATIVA_JANELA_MIN = 15;
 const TENTATIVA_MAX_LOGIN = 5;
 const TENTATIVA_MAX_IP = 30;
 const ATRASO_MAX_MS = 8_000;
+/**
+ * Toda falha de login leva pelo menos isso. O custo do hash varia (hash antigo ~40 ms, novo ~250 ms,
+ * login inexistente usa o novo); sem o piso, o tempo diria quais logins existem.
+ */
+const FALHA_TEMPO_MIN_MS = 600;
+/** Sessão aberta com a senha temporária: só serve para trocar a senha e dura isso a partir do login. */
+const SESSAO_TEMPORARIA_MIN = 30;
 
 @Injectable()
-export class AuthService implements OnModuleDestroy {
+export class AuthService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuthService.name);
   // Lê o env direto para o comando criar-usuario usar o mesmo serviço sem subir o Nest.
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5 });
+  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 5, connectionTimeoutMillis: 10_000 });
   private pronto?: Promise<void>;
   private hashFalso?: Promise<string>;
 
   /** Cria as tabelas na primeira chamada; se o banco estiver fora, tenta de novo na próxima. */
   private db() {
-    return (this.pronto ??= this.pool.query(SCHEMA).then(
-      () => undefined,
-      (e) => {
+    return (this.pronto ??= this.pool
+      .query(SCHEMA)
+      .then(
+        () => undefined,
+        (e) => {
+          // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
+          if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
+            this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
+            return undefined;
+          }
+          throw e;
+        },
+      )
+      .then(() => this.manutencaoSenhas())
+      .catch((e) => {
+        // Banco fora ou manutenção incompleta: tenta tudo de novo na próxima chamada.
         this.pronto = undefined;
-        // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
-        if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
-          this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
-          return undefined;
-        }
         throw e;
-      },
-    ));
+      }));
   }
 
-  /** Quantas falhas (login ou IP) dentro da janela atual. */
-  private async contarFalhas(chave: string): Promise<number> {
+  /**
+   * Conta a tentativa ANTES de conferir a senha e devolve o total na janela (atômico no banco).
+   * Assim, requisições em paralelo não passam todas pela checagem antes de alguma falha ser gravada.
+   * Se o banco falhar aqui, a tentativa é recusada (falha fechada).
+   */
+  private async reservarTentativa(chave: string): Promise<number> {
     const { rows } = await this.pool.query(
-      `SELECT falhas FROM tentativas_login WHERE chave = $1 AND primeira_falha > now() - make_interval(mins => $2)`,
+      `INSERT INTO tentativas_login (chave, falhas, primeira_falha, atualizado_em) VALUES ($1, 1, now(), now())
+       ON CONFLICT (chave) DO UPDATE SET
+         falhas = CASE WHEN tentativas_login.primeira_falha > now() - make_interval(mins => $2) THEN tentativas_login.falhas + 1 ELSE 1 END,
+         primeira_falha = CASE WHEN tentativas_login.primeira_falha > now() - make_interval(mins => $2) THEN tentativas_login.primeira_falha ELSE now() END,
+         atualizado_em = now()
+       RETURNING falhas`,
       [chave, TENTATIVA_JANELA_MIN],
     );
-    return rows[0] ? Number(rows[0].falhas) : 0;
+    return Number(rows[0].falhas);
   }
 
-  private async registrarFalha(chave: string): Promise<void> {
+  /** Devolve a tentativa reservada quando a senha estava certa (o IP não é punido por acerto). */
+  private async devolverTentativa(chave: string): Promise<void> {
     await this.pool
-      .query(
-        `INSERT INTO tentativas_login (chave, falhas, primeira_falha, atualizado_em) VALUES ($1, 1, now(), now())
-         ON CONFLICT (chave) DO UPDATE SET
-           falhas = CASE WHEN tentativas_login.primeira_falha > now() - make_interval(mins => $2) THEN tentativas_login.falhas + 1 ELSE 1 END,
-           primeira_falha = CASE WHEN tentativas_login.primeira_falha > now() - make_interval(mins => $2) THEN tentativas_login.primeira_falha ELSE now() END,
-           atualizado_em = now()`,
-        [chave, TENTATIVA_JANELA_MIN],
-      )
-      .catch((e) => this.logger.warn(`Falha ao registrar tentativa ${chave}: ${(e as Error).message}`));
+      .query(`UPDATE tentativas_login SET falhas = GREATEST(falhas - 1, 0) WHERE chave = $1`, [chave])
+      .catch(() => undefined);
   }
 
   private async limparFalhas(chave: string): Promise<void> {
     await this.pool.query(`DELETE FROM tentativas_login WHERE chave = $1`, [chave]).catch(() => undefined);
+  }
+
+  /** Hash de mentira para conferir quando o login não existe: mesmo custo, mesmo tempo. */
+  private hashDeMentira() {
+    return (this.hashFalso ??= gerarHash(novoToken()).catch((e) => {
+      this.hashFalso = undefined; // não deixa uma falha rara virar 500 só para login inexistente
+      throw e;
+    }));
+  }
+
+  /**
+   * Roda uma vez por processo, logo depois do schema (e de novo se falhar):
+   * - confere que a migração 003 foi aplicada (sem a coluna, login e sessões quebrariam);
+   * - item 1: senha em texto puro no banco vira hash;
+   * - item 4: senha temporária pendente vale no máximo 1 hora, inclusive as antigas.
+   */
+  private async manutencaoSenhas() {
+    const coluna = await this.pool.query(
+      `SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'usuarios' AND column_name = 'senha_temporaria_usada_em'`,
+    );
+    if (!coluna.rowCount) {
+      throw new Error('Falta a coluna usuarios.senha_temporaria_usada_em: rode docs/migrations/003-senha-temporaria-uso-unico.sql');
+    }
+    // Qualquer senha_hash que não seja um hash scrypt nosso é texto puro (ou lixo, como '' ou '!').
+    // Senha guardada em texto puro já vazou para quem leu o banco ou um backup: não vale mais.
+    // Vira o hash de um valor aleatório que ninguém conhece; o admin gera uma senha temporária.
+    const { rows } = await this.pool.query(`SELECT id, login, senha_hash FROM usuarios WHERE senha_hash NOT LIKE 'scrypt$%'`);
+    for (const r of rows) {
+      if (ehHashScrypt(r.senha_hash)) continue;
+      const { rowCount } = await this.pool.query(
+        `UPDATE usuarios SET senha_hash = $2, trocar_senha = false, senha_temporaria_expira_em = NULL, senha_temporaria_usada_em = NULL
+         WHERE id = $1 AND senha_hash IS NOT DISTINCT FROM $3`,
+        [r.id, await gerarHash(novoToken()), r.senha_hash],
+      );
+      if (!rowCount) continue; // outra réplica já tratou
+      await this.pool.query(`DELETE FROM sessoes WHERE usuario_id = $1`, [r.id]);
+      this.logger.error(`Senha em texto puro encontrada para ${r.login}: invalidada. O administrador precisa gerar uma senha temporária (Equipe > nova senha).`);
+    }
+    // Histórico de senhas: o que não for hash não serve para comparar e não deve ficar guardado.
+    await this.pool.query(`DELETE FROM senhas_anteriores WHERE senha_hash NOT LIKE 'scrypt$%'`);
+    // Temporárias pendentes: no máximo 1 hora (as de antes desta versão valiam 24 h ou não venciam).
+    await this.pool.query(
+      `UPDATE usuarios SET senha_temporaria_expira_em = LEAST(COALESCE(senha_temporaria_expira_em, 'infinity'), now() + make_interval(mins => $1))
+       WHERE trocar_senha AND (senha_temporaria_expira_em IS NULL OR senha_temporaria_expira_em > now() + make_interval(mins => $1))`,
+      [TEMPORARIA_MINUTOS],
+    );
+    // Sessões abertas com temporária antes desta versão (12 h): no máximo 30 minutos daqui.
+    await this.pool.query(
+      `UPDATE sessoes s SET expira_em = now() + make_interval(mins => $1) FROM usuarios u
+       WHERE u.id = s.usuario_id AND u.trocar_senha AND s.expira_em > now() + make_interval(mins => $1)`,
+      [SESSAO_TEMPORARIA_MIN],
+    );
+  }
+
+  /** Na subida: aplica a manutenção já (sem esperar o primeiro login) e prepara o hash de mentira. */
+  async onModuleInit() {
+    await this.hashDeMentira();
+    try {
+      await this.db();
+    } catch (e) {
+      const msg = (e as Error).message;
+      // Migração 003 faltando: melhor não subir (o deploy sem queda mantém a versão anterior no ar).
+      if (msg.includes('senha_temporaria_usada_em')) throw e;
+      this.logger.error(`Manutenção de senhas na subida falhou, tenta de novo na próxima chamada: ${msg}`);
+    }
   }
 
   /** Atraso progressivo (M2): 0s, 0s, 1s, 2s, 4s, 8s… conforme as falhas do login. */
@@ -116,36 +201,70 @@ export class AuthService implements OnModuleDestroy {
     const login = loginBruto.trim().toLowerCase();
     await this.db();
     // M2: limite por IP (credential stuffing distribuído) e por login, no banco.
-    if (ip && (await this.contarFalhas(`ip:${ip}`)) >= TENTATIVA_MAX_IP) {
+    // A tentativa é contada antes de conferir a senha (atômico), então rajadas em paralelo também param.
+    // A mensagem é a mesma exista o login ou não.
+    if (ip && (await this.reservarTentativa(`ip:${ip}`)) > TENTATIVA_MAX_IP) {
       throw new HttpException('Muitas tentativas a partir deste endereço. Aguarde 15 minutos.', HttpStatus.TOO_MANY_REQUESTS);
     }
-    if ((await this.contarFalhas(`login:${login}`)) >= TENTATIVA_MAX_LOGIN) {
+    const inicio = Date.now();
+    const falhasLogin = await this.reservarTentativa(`login:${login}`);
+    if (falhasLogin > TENTATIVA_MAX_LOGIN) {
       throw new HttpException('Muitas tentativas erradas. Aguarde 15 minutos.', HttpStatus.TOO_MANY_REQUESTS);
     }
     const { rows } = await this.pool.query(`SELECT ${CAMPOS}, u.senha_hash FROM usuarios u WHERE u.login = $1 AND u.ativo`, [login]);
     const u = rows[0];
     // Sem usuário, confere contra um hash qualquer: a resposta leva o mesmo tempo e não revela quem existe.
-    const ok = await conferirSenha(senha, u?.senha_hash ?? (await (this.hashFalso ??= gerarHash('nao-existe'))));
+    const ok = await conferirSenha(senha, u?.senha_hash ?? (await this.hashDeMentira()));
     if (!u || !ok) {
-      await this.registrarFalha(`login:${login}`);
-      if (ip) await this.registrarFalha(`ip:${ip}`);
       this.logger.warn(`Login recusado: ${login}`);
-      // Atraso progressivo: cada erro demora mais, sem travar a conta de vez.
-      const atraso = this.atrasoProgressivo(await this.contarFalhas(`login:${login}`));
-      if (atraso) await new Promise((r) => setTimeout(r, atraso));
+      // Atraso progressivo: cada erro demora mais, sem travar a conta de vez; e nunca menos que o piso.
+      // O total (hash + espera) é fixo a partir do início, então o custo do hash não aparece em nenhuma tentativa.
+      const atraso = Math.max(this.atrasoProgressivo(falhasLogin), FALHA_TEMPO_MIN_MS) - (Date.now() - inicio);
+      if (atraso > 0) await new Promise((r) => setTimeout(r, atraso));
       throw new UnauthorizedException('Usuário ou senha inválidos');
     }
-    // M3: senha temporária vencida não entra — pede outra ao administrador.
-    if (u.trocarSenha && u.senhaTemporariaExpiraEm && new Date(u.senhaTemporariaExpiraEm).getTime() < Date.now()) {
+    if (ip) await this.devolverTentativa(`ip:${ip}`);
+    await this.limparFalhas(`login:${login}`); // senha certa: zera mesmo se a temporária for recusada abaixo
+    const temporaria = u.trocarSenha;
+    // Senha temporária (recuperação pelo admin): vale 1 hora e um único login.
+    // Só chega aqui quem acertou a senha, então dizer o motivo não revela nada.
+    if (temporaria && new Date(u.senhaTemporariaExpiraEm).getTime() < Date.now()) {
       throw new BadRequestException('Senha temporária vencida. Peça outra ao administrador.');
     }
-    await this.limparFalhas(`login:${login}`);
+    if (temporaria && u.senhaTemporariaUsadaEm) {
+      throw new BadRequestException('Esta senha temporária já foi usada. Peça outra ao administrador.');
+    }
+    if (!temporaria && precisaRehash(u.senha_hash)) {
+      // Hash antigo (parâmetros mais fracos): refaz com os atuais, já que temos a senha certa em mãos.
+      await this.pool.query(`UPDATE usuarios SET senha_hash = $2 WHERE id = $1 AND senha_hash = $3`, [u.id, await gerarHash(senha), u.senha_hash]);
+    }
     const token = novoToken();
     await this.pool.query(`DELETE FROM sessoes WHERE expira_em < now()`);
-    await this.pool.query(
-      `INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, now() + make_interval(hours => $3))`,
-      [hashToken(token), u.id, SESSAO_HORAS],
-    );
+    // Marcar a temporária como usada e criar a sessão vão juntos: ou os dois, ou nenhum.
+    const cx = await this.pool.connect();
+    try {
+      await cx.query('BEGIN');
+      if (temporaria) {
+        // Atômico: dois logins simultâneos com a mesma temporária, só um passa.
+        const { rowCount } = await cx.query(
+          `UPDATE usuarios SET senha_temporaria_usada_em = now() WHERE id = $1 AND senha_temporaria_usada_em IS NULL`,
+          [u.id],
+        );
+        if (!rowCount) throw new BadRequestException('Esta senha temporária já foi usada. Peça outra ao administrador.');
+      }
+      // Sessão aberta com a temporária só serve para trocar a senha e dura 30 minutos a partir do login
+      // (vida própria: quem entra no minuto 58 da temporária ainda tem tempo de trocar).
+      await cx.query(
+        `INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, now() + make_interval(mins => $3))`,
+        [hashToken(token), u.id, temporaria ? SESSAO_TEMPORARIA_MIN : SESSAO_HORAS * 60],
+      );
+      await cx.query('COMMIT');
+    } catch (e) {
+      await cx.query('ROLLBACK').catch(() => undefined);
+      throw e;
+    } finally {
+      cx.release();
+    }
     await this.pool.query(`UPDATE usuarios SET ultimo_login = now() WHERE id = $1`, [u.id]);
     this.logger.log(`Login: ${login}`);
     delete u.senha_hash;
@@ -175,8 +294,14 @@ export class AuthService implements OnModuleDestroy {
     if (nova === atual) throw new BadRequestException('A senha nova precisa ser diferente da atual');
     const fraca = senhaFraca(nova, usuario.login);
     if (fraca) throw new BadRequestException(fraca);
+    // A senha atual também tem limite de tentativas (mesmo contador do login): sessão roubada não vira força bruta.
+    const chave = `senha:${usuario.id}`; // contador próprio: falhas no login público não travam a troca
+    if ((await this.reservarTentativa(chave)) > TENTATIVA_MAX_LOGIN) {
+      throw new HttpException('Muitas tentativas erradas. Aguarde 15 minutos.', HttpStatus.TOO_MANY_REQUESTS);
+    }
     const { rows } = await this.pool.query(`SELECT senha_hash FROM usuarios WHERE id = $1`, [usuario.id]);
     if (!rows[0] || !(await conferirSenha(atual, rows[0].senha_hash))) throw new BadRequestException('Senha atual incorreta');
+    await this.limparFalhas(chave);
     // B6: não vale reutilizar uma das 5 senhas anteriores.
     const anteriores = await this.pool.query(
       `SELECT senha_hash FROM senhas_anteriores WHERE usuario_id = $1 ORDER BY criado_em DESC LIMIT 5`,
@@ -185,7 +310,7 @@ export class AuthService implements OnModuleDestroy {
     for (const a of anteriores.rows) {
       if (await conferirSenha(nova, a.senha_hash)) throw new BadRequestException('A senha nova não pode ser uma das 5 senhas anteriores');
     }
-    await this.pool.query(`UPDATE usuarios SET senha_hash = $2, trocar_senha = false, senha_temporaria_expira_em = NULL WHERE id = $1`, [usuario.id, await gerarHash(nova)]);
+    await this.pool.query(`UPDATE usuarios SET senha_hash = $2, trocar_senha = false, senha_temporaria_expira_em = NULL, senha_temporaria_usada_em = NULL WHERE id = $1`, [usuario.id, await gerarHash(nova)]);
     await this.pool.query(`INSERT INTO senhas_anteriores (usuario_id, senha_hash) VALUES ($1, $2)`, [usuario.id, rows[0].senha_hash]);
     await this.pool.query(
       `DELETE FROM senhas_anteriores WHERE usuario_id = $1 AND id NOT IN (SELECT id FROM senhas_anteriores WHERE usuario_id = $1 ORDER BY criado_em DESC LIMIT 5)`,
@@ -238,7 +363,7 @@ export class AuthService implements OnModuleDestroy {
     const { rows } = await this.pool.query(`SELECT id, login FROM usuarios WHERE id = $1`, [alvoId]);
     if (!rows[0]) throw new NotFoundException('Usuário não encontrado');
     await this.pool.query(
-      `UPDATE usuarios SET login = $2, nome = 'Titular excluído (LGPD)', senha_hash = $3, perfil = 'leitura', ativo = false, trocar_senha = false, senha_temporaria_expira_em = NULL, ultimo_login = NULL WHERE id = $1`,
+      `UPDATE usuarios SET login = $2, nome = 'Titular excluído (LGPD)', senha_hash = $3, perfil = 'leitura', ativo = false, trocar_senha = false, senha_temporaria_expira_em = NULL, senha_temporaria_usada_em = NULL, ultimo_login = NULL WHERE id = $1`,
       [alvoId, `excluido-${alvoId}`, await gerarHash(novoToken())],
     );
     await this.pool.query(`DELETE FROM sessoes WHERE usuario_id = $1`, [alvoId]);
@@ -265,13 +390,13 @@ export class AuthService implements OnModuleDestroy {
     if (!/^[a-z0-9._-]{3,32}$/.test(login)) throw new BadRequestException('Login: 3 a 32 letras minúsculas, números, ponto, hífen ou _');
     await this.db();
     const { rows } = await this.pool.query(
-      `INSERT INTO usuarios (login, nome, perfil, senha_hash, senha_temporaria_expira_em) VALUES ($1, $2, $3, $4, now() + interval '24 hours')
+      `INSERT INTO usuarios (login, nome, perfil, senha_hash, senha_temporaria_expira_em) VALUES ($1, $2, $3, $4, now() + make_interval(mins => $5))
        ON CONFLICT (login) DO NOTHING RETURNING id`,
-      [login, nome.trim(), perfil, await gerarHash(senha)],
+      [login, nome.trim(), perfil, await gerarHash(senha), TEMPORARIA_MINUTOS],
     );
     if (!rows[0]) throw new BadRequestException(`O login ${login} já existe`);
     this.logger.log(`Usuário criado: ${login} (${perfil})`);
-    return { id: rows[0].id as number, login, senhaTemporaria: senha };
+    return { id: rows[0].id as number, login, senhaTemporaria: senha, validaMinutos: TEMPORARIA_MINUTOS };
   }
 
   async alterar(alvoId: number, quem: Usuario, mudanca: { perfil?: Perfil; ativo?: boolean }) {
@@ -288,15 +413,19 @@ export class AuthService implements OnModuleDestroy {
   async novaSenhaTemporaria(alvoId: number, quem: Usuario) {
     if (alvoId === quem.id) throw new BadRequestException('Para a sua senha, use "Trocar senha"');
     const senha = senhaTemporaria();
-    // M3: a temporária vale 24 horas; depois disso o login recusa e pede outra.
+    // A temporária vale 1 hora e um único login (OWASP Forgot Password); depois o login recusa e pede outra.
     const { rowCount } = await this.pool.query(
-      `UPDATE usuarios SET senha_hash = $2, trocar_senha = true, senha_temporaria_expira_em = now() + interval '24 hours' WHERE id = $1`,
-      [alvoId, await gerarHash(senha)],
+      `UPDATE usuarios SET senha_hash = $2, trocar_senha = true, senha_temporaria_expira_em = now() + make_interval(mins => $3), senha_temporaria_usada_em = NULL WHERE id = $1`,
+      [alvoId, await gerarHash(senha), TEMPORARIA_MINUTOS],
     );
     if (!rowCount) throw new NotFoundException('Usuário não encontrado');
     await this.pool.query(`DELETE FROM sessoes WHERE usuario_id = $1`, [alvoId]);
     this.logger.log(`Senha temporária gerada para ${alvoId} por ${quem.login}`);
-    return { senhaTemporaria: senha };
+    // A tentativa antiga do login não deve travar quem vai entrar com a temporária nova.
+    const alvo = await this.pool.query(`SELECT login FROM usuarios WHERE id = $1`, [alvoId]);
+    if (alvo.rows[0]) await this.limparFalhas(`login:${alvo.rows[0].login}`);
+    await this.limparFalhas(`senha:${alvoId}`);
+    return { senhaTemporaria: senha, validaMinutos: TEMPORARIA_MINUTOS };
   }
 
   /** Só para o comando criar-usuario: o primeiro admin escolhe a própria senha. */
@@ -305,7 +434,7 @@ export class AuthService implements OnModuleDestroy {
     const fraca = senhaFraca(senha, login);
     if (fraca) throw new BadRequestException(fraca);
     const r = await this.criar(login, nome, perfil, senha);
-    await this.pool.query(`UPDATE usuarios SET trocar_senha = false, senha_temporaria_expira_em = NULL WHERE id = $1`, [r.id]);
+    await this.pool.query(`UPDATE usuarios SET trocar_senha = false, senha_temporaria_expira_em = NULL, senha_temporaria_usada_em = NULL WHERE id = $1`, [r.id]);
     return r.login;
   }
 
