@@ -3,6 +3,8 @@ import { Pool } from 'pg';
 import { ZtpProvisionInfo, ZtpRegistroLog } from '@citacs/shared';
 import { SgpService } from '../sgp/sgp.service';
 import { GenieacsService } from '../genieacs/genieacs.service';
+import { senhaWifiAleatoria } from './ztp-util';
+import { viaFuncao } from '../lgpd/lgpd-util';
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS ztp_logs (
@@ -139,8 +141,9 @@ export class ZtpService implements OnModuleDestroy {
     const oltNome = onuEncontrada.olt_name;
     const cto = onuEncontrada.cto;
 
-    // Busca detalhes completos do contrato e senha PPPoE no SGP URA
-    let pppoeSenha = '123'; // fallback seguro
+    // Busca detalhes completos do contrato e senha PPPoE no SGP URA.
+    // F1: sem senha PPPoE padrão ('123') e sem senha de Wi-Fi previsível.
+    let pppoeSenha = '';
     let wifiSsid = `Maxxi_${clienteNome.split(' ')[0]}`;
     let wifiSenha = '';
 
@@ -172,12 +175,6 @@ export class ZtpService implements OnModuleDestroy {
           }
           if (contrato.servico_wifi_password) {
             wifiSenha = contrato.servico_wifi_password;
-          } else if (contrato.telefones?.[0]?.contato) {
-            // Usa os 8 dígitos do telefone como senha padrão inicial de Wi-Fi
-            const telLimpo = contrato.telefones[0].contato.replace(/\D/g, '');
-            if (telLimpo.length >= 8) {
-              wifiSenha = telLimpo.slice(-8);
-            }
           }
         }
       }
@@ -185,8 +182,19 @@ export class ZtpService implements OnModuleDestroy {
       this.logger.warn(`[ZTP] Falha ao consultar senha PPPoE detalhada do login ${login}: ${(e as Error).message}`);
     }
 
+    // Sem a senha PPPoE real não provisiona: a ONT ficaria com uma senha errada e conhecida.
+    if (!pppoeSenha) {
+      await this.pool
+        .query(
+          `INSERT INTO ztp_logs (serial, mac, fabricante, modelo, status, detalhes) VALUES ($1, $2, $3, $4, 'PENDENTE_SGP', $5)`,
+          [rawSerial, params.mac || null, params.fabricante || null, params.modelo || null, 'SGP não devolveu a senha PPPoE do contrato'],
+        )
+        .catch(() => undefined);
+      return { autorizado: false, motivo: 'Senha PPPoE indisponível no SGP; tente de novo em instantes', serial: rawSerial, mac: params.mac };
+    }
+
     if (!wifiSenha) {
-      wifiSenha = 'maxxi' + (contratoId || '12345');
+      wifiSenha = senhaWifiAleatoria();
     }
 
     // Registra o sucesso no banco de auditoria ZTP
@@ -241,7 +249,9 @@ export class ZtpService implements OnModuleDestroy {
   /** Expurgo de logs antigos (B8): mantém só os últimos `dias` (padrão 180). */
   async expurgarLogs(dias = 180): Promise<number> {
     await this.db();
-    const { rowCount } = await this.pool.query(`DELETE FROM ztp_logs WHERE criado_em < now() - make_interval(days => $1)`, [dias]);
+    const rowCount = await viaFuncao(this.pool, 'citacs_expurgar_ztp', [dias], async () =>
+      (await this.pool.query(`DELETE FROM ztp_logs WHERE criado_em < now() - make_interval(days => $1)`, [dias])).rowCount ?? 0,
+    );
     this.logger.log(`Expurgo ztp_logs: ${rowCount} registro(s) com mais de ${dias} dias removidos.`);
     return rowCount ?? 0;
   }

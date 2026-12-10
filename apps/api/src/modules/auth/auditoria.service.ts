@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { Pool } from 'pg';
 import { Observable, tap } from 'rxjs';
 import { Contagem, decidirFreio, FREIO, ipReal, semSegredos } from './auditoria-util';
+import { viaFuncao } from '../lgpd/lgpd-util';
 
 export type Resultado = 'ok' | 'erro' | 'bloqueado';
 interface Quem {
@@ -89,7 +90,10 @@ export class AuditoriaService implements OnModuleDestroy {
   /** Expurgo de registros antigos (B8): mantém só os últimos `dias` (padrão 180). */
   async expurgarAntigos(dias = 180): Promise<number> {
     await this.db();
-    const { rowCount } = await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias]);
+    // Com a migração 003, o usuário da API não apaga a auditoria direto (só por esta função, mínimo 30 dias).
+    const rowCount = await viaFuncao(this.pool, 'citacs_expurgar_auditoria', [dias], async () =>
+      (await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias])).rowCount ?? 0,
+    );
     this.logger.log(`Expurgo auditoria: ${rowCount} registro(s) com mais de ${dias} dias removidos.`);
     return rowCount ?? 0;
   }

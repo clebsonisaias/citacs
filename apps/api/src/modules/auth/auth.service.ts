@@ -1,6 +1,7 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, UnauthorizedException } from '@nestjs/common';
 import { Pool } from 'pg';
 import { conferirSenha, gerarHash, hashToken, novoToken, Perfil, senhaFraca, SENHA_MINIMA, senhaTemporaria, SESSAO_HORAS } from './auth-util';
+import { viaFuncao } from '../lgpd/lgpd-util';
 
 export interface Usuario {
   id: number;
@@ -229,7 +230,7 @@ export class AuthService implements OnModuleDestroy {
   /**
    * Exclusão de dados do titular (LGPD, art. 18, VI): anonimiza o usuário e os
    * registros de auditoria dele. O ztp_logs não tem vínculo com o usuário do
-   * painel — some pelo expurgo de retenção (B8). A ação em si é registrada em
+   * painel — some pelo expurgo automático de retenção (LgpdService). A ação em si é registrada em
    * auditoria pelo @Auditar do controller.
    */
   async excluirDadosTitular(alvoId: number, quem: Usuario) {
@@ -243,7 +244,10 @@ export class AuthService implements OnModuleDestroy {
     );
     await this.pool.query(`DELETE FROM sessoes WHERE usuario_id = $1`, [alvoId]);
     await this.pool.query(`DELETE FROM senhas_anteriores WHERE usuario_id = $1`, [alvoId]);
-    await this.pool.query(`UPDATE auditoria SET login = 'titular excluído', ip = NULL, detalhe = NULL WHERE usuario_id = $1`, [alvoId]);
+    // Com a migração 003, o usuário da API só altera a auditoria por esta função.
+    await viaFuncao(this.pool, 'citacs_anonimizar_usuario_auditoria', [alvoId], async () =>
+      (await this.pool.query(`UPDATE auditoria SET login = 'titular excluído', ip = NULL, detalhe = NULL WHERE usuario_id = $1`, [alvoId])).rowCount ?? 0,
+    );
     await this.pool.query(`DELETE FROM tentativas_login WHERE chave = $1`, [`login:${rows[0].login}`]);
     this.logger.log(`Dados do titular ${alvoId} excluídos (LGPD) por ${quem.login}`);
     return { excluido: true };

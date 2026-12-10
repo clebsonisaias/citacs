@@ -84,3 +84,55 @@ para o usuário `citacs_app` e reinicie.
 Se o GenieACS aceitar usuário/senha no NBI, defina `GENIEACS_NBI_USER` e
 `GENIEACS_NBI_PASS` no Coolify. Sem eles, a API segue sem autenticação no NBI
 (rede interna isolada).
+
+## 7. URGENTE — Avaliar o vazamento do `provision-info` (LGPD, art. 48)
+
+Na `main` (o que está no ar hoje, se a produção segue a `main`), o
+`GET /api/ztp/provision-info` é **público** desde 17/11/2026 e devolve login e
+**senha PPPoE** e **senha do Wi-Fi** de cliente a quem souber o serial da ONT. O código
+é público no GitHub, então a rota é fácil de achar. O PR 20 fecha isso; até o deploy dele,
+a exposição continua.
+
+1. Faça o deploy do PR 20 (com a chave do GenieACS, item 1) o quanto antes.
+2. Procure nos logs do proxy (Traefik/Coolify) chamadas a `/api/ztp/provision-info`
+   que não vieram do IP do GenieACS, desde 17/11. Na tabela `ztp_logs` também aparece cada consulta.
+3. Se houver chamadas de fora: siga o `docs/PLANO-RESPOSTA-VAZAMENTO.md`, troque a
+   senha PPPoE e a do Wi-Fi dos clientes afetados e avalie a comunicação à ANPD e aos
+   titulares (prazo de 3 dias úteis a partir da ciência).
+4. Registre o resultado da avaliação (mesmo que não tenha havido acesso indevido).
+
+## 8. Senhas de Wi-Fi previsíveis do ZTP
+
+Até este PR, quando o SGP não informava a senha do Wi-Fi, o ZTP usava os 8 últimos
+dígitos do telefone do cliente ou `maxxi` + número do contrato (e PPPoE `123` se o SGP
+falhasse). Agora é aleatória e, sem a senha PPPoE do SGP, o ZTP não provisiona.
+Confira os clientes provisionados pelo ZTP desde 17/11 (`ztp_logs` com status
+`SUCESSO`) e troque a senha do Wi-Fi de quem ainda estiver com a senha automática.
+
+## 9. Segredos expostos no repositório público — o que rotacionar
+
+Varredura de 10/12/2026 em todo o histórico (65 commits, todas as branches) com
+gitleaks e busca manual:
+
+| Segredo | Onde estava | Desde | Ação |
+|---|---|---|---|
+| Senha do Postgres (`citacs_secure_pass`) | `docker-compose.yml`, `.env.example` | 13/11 | **Rotacionar** (item 2) |
+| `JWT_SECRET` padrão (`citacs_secret_key`, `citacs_super_secret_jwt_key_change_in_production`) | `docker-compose.yml`, `.env.example` | 13/11 | O código não usa mais JWT (sessão é token no banco). Se o Coolify ainda tem essa variável, apague; se o mesmo valor é usado em outro sistema, troque lá. |
+
+Não foram achadas chaves de OpenAI, SGP, Telegram, Mercado Pago, Meta ou GitHub no
+código nem no histórico. Apagar do histórico do git não adianta: o repositório já é
+público e pode ter sido clonado; a correção é rotacionar. Considere deixar o
+repositório privado.
+
+## 10. Aplicar a migração 003 (auditoria só de inserção)
+
+Depois da 002: `psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-auditoria-somente-insercao.sql`.
+Detalhes e teste em `docs/MIGRACOES.md`.
+
+## 11. LGPD: o que falta de pessoa/jurídico
+
+- Nome e contato do encarregado (DPO) no `/privacidade` e no plano de vazamento.
+- Conferir o contrato/DPA da OpenAI (transferência internacional, art. 33).
+- Decidir se o Copilot precisa mesmo do nome do cliente (hoje vai para a OpenAI;
+  dá para mandar só o login). Mudança no que vai para a IA passa pelo Codex.
+- Redis sem senha: está só na rede interna do Docker; se um dia sair dela, ponha `requirepass`.
