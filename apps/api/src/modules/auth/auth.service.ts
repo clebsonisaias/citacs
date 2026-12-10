@@ -1,6 +1,19 @@
 import { BadRequestException, HttpException, HttpStatus, Injectable, Logger, NotFoundException, OnModuleDestroy, UnauthorizedException } from '@nestjs/common';
 import { Pool } from 'pg';
-import { conferirSenha, gerarHash, hashToken, novoToken, Perfil, senhaFraca, SENHA_MINIMA, senhaTemporaria, SESSAO_HORAS } from './auth-util';
+import {
+  conferirSenha,
+  decidirSessao,
+  gerarHash,
+  hashToken,
+  novoToken,
+  Perfil,
+  senhaFraca,
+  SENHA_MINIMA,
+  senhaTemporaria,
+  SESSAO_GRACA_SEG,
+  SESSAO_HORAS,
+  SESSAO_INATIVIDADE_MIN,
+} from './auth-util';
 
 export interface Usuario {
   id: number;
@@ -32,6 +45,10 @@ CREATE TABLE IF NOT EXISTS sessoes (
   expira_em timestamptz NOT NULL,
   criado_em timestamptz NOT NULL DEFAULT now()
 );
+-- Inatividade e rotação do token (sessão): bancos antigos ganham as colunas sem derrubar ninguém.
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS ultimo_uso timestamptz NOT NULL DEFAULT now();
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS girada_em timestamptz;
+CREATE INDEX IF NOT EXISTS idx_sessoes_usuario ON sessoes(usuario_id);
 -- Histórico das últimas senhas (B6): impede reutilizar as 5 anteriores.
 CREATE TABLE IF NOT EXISTS senhas_anteriores (
   id serial PRIMARY KEY,
@@ -141,7 +158,8 @@ export class AuthService implements OnModuleDestroy {
     }
     await this.limparFalhas(`login:${login}`);
     const token = novoToken();
-    await this.pool.query(`DELETE FROM sessoes WHERE expira_em < now()`);
+    // Faxina: vencidas e paradas além do limite de inatividade.
+    await this.pool.query(`DELETE FROM sessoes WHERE expira_em < now() OR ultimo_uso < now() - make_interval(mins => $1)`, [SESSAO_INATIVIDADE_MIN]);
     await this.pool.query(
       `INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, now() + make_interval(hours => $3))`,
       [hashToken(token), u.id, SESSAO_HORAS],
@@ -152,21 +170,61 @@ export class AuthService implements OnModuleDestroy {
     return { token, usuario: u };
   }
 
-  async validar(token?: string): Promise<Usuario | null> {
+  /**
+   * Confere o token do cookie. Além do fim absoluto (12 h), derruba a sessão parada
+   * há mais de SESSAO_INATIVIDADE_MIN e, a cada SESSAO_ROTACAO_MIN, troca o token por
+   * um novo (devolvido em `novo`, para o guard gravar no cookie). O token antigo
+   * segue valendo só SESSAO_GRACA_SEG, para não derrubar requisições em andamento.
+   */
+  async validar(token?: string): Promise<{ usuario: Usuario; novo?: { token: string; expiraEm: Date } } | null> {
     if (!token) return null;
     await this.db();
+    const hash = hashToken(token);
     const { rows } = await this.pool.query(
-      `SELECT ${CAMPOS} FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
+      `SELECT ${CAMPOS}, s.criado_em AS "_criadoEm", s.ultimo_uso AS "_ultimoUso", s.girada_em AS "_giradaEm", s.expira_em AS "_expiraEm"
+       FROM sessoes s JOIN usuarios u ON u.id = s.usuario_id
        WHERE s.token_hash = $1 AND s.expira_em > now() AND u.ativo`,
-      [hashToken(token)],
+      [hash],
     );
-    return rows[0] ?? null;
+    const r = rows[0];
+    if (!r) return null;
+    const { _criadoEm, _ultimoUso, _giradaEm, _expiraEm, ...usuario } = r;
+    const decisao = decidirSessao({ criadoEm: _criadoEm, ultimoUso: _ultimoUso, giradaEm: _giradaEm, expiraEm: _expiraEm });
+
+    if (decisao === 'inativa') {
+      await this.pool.query(`DELETE FROM sessoes WHERE token_hash = $1`, [hash]);
+      return null;
+    }
+    if (decisao === 'girar') {
+      // Só uma requisição gira: as outras, simultâneas, seguem com o token antigo dentro da graça.
+      const marcou = await this.pool.query(
+        `UPDATE sessoes SET girada_em = now(), ultimo_uso = now(),
+                expira_em = LEAST(expira_em, now() + make_interval(secs => $2))
+         WHERE token_hash = $1 AND girada_em IS NULL`,
+        [hash, SESSAO_GRACA_SEG],
+      );
+      if (marcou.rowCount) {
+        const novo = novoToken();
+        // O fim absoluto passa para o token novo: girar não estica a sessão.
+        await this.pool.query(`INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, $3)`, [hashToken(novo), usuario.id, _expiraEm]);
+        return { usuario, novo: { token: novo, expiraEm: new Date(_expiraEm) } };
+      }
+    } else if (decisao === 'tocar') {
+      await this.pool.query(`UPDATE sessoes SET ultimo_uso = now() WHERE token_hash = $1`, [hash]);
+    }
+    return { usuario };
   }
 
   async logout(token?: string) {
     if (!token) return;
     await this.db();
-    await this.pool.query(`DELETE FROM sessoes WHERE token_hash = $1`, [hashToken(token)]);
+    // Apaga a sessão e, junto, os tokens já girados do mesmo usuário que ainda estão na graça
+    // de 60 s: um token antigo copiado não sobrevive ao "Sair".
+    await this.pool.query(
+      `DELETE FROM sessoes WHERE token_hash = $1
+          OR (girada_em IS NOT NULL AND usuario_id = (SELECT usuario_id FROM sessoes WHERE token_hash = $1))`,
+      [hashToken(token)],
+    );
   }
 
   /** Troca a própria senha; gira a sessão atual, derruba as outras e registra o histórico (B2, B6). */
@@ -206,7 +264,8 @@ export class AuthService implements OnModuleDestroy {
   async listarSessoes(usuarioId: number) {
     await this.db();
     const { rows } = await this.pool.query(
-      `SELECT criado_em AS "criadoEm", expira_em AS "expiraEm" FROM sessoes WHERE usuario_id = $1 AND expira_em > now() ORDER BY criado_em DESC`,
+      `SELECT criado_em AS "criadoEm", ultimo_uso AS "ultimoUso", expira_em AS "expiraEm" FROM sessoes
+       WHERE usuario_id = $1 AND expira_em > now() AND girada_em IS NULL ORDER BY criado_em DESC`,
       [usuarioId],
     );
     return rows;

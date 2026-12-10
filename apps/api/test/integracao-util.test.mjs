@@ -75,3 +75,18 @@ test('nome do atendente: curto e sem caractere de controle', () => {
   assert.equal(nomeAtendente('x'.repeat(200)).length, 80);
   assert.equal(nomeAtendente(undefined), null);
 });
+
+import { sistemaPodeEscrever } from '../src/modules/integracao/integracao-util.ts';
+
+test('escrita por integração: a chave do GenieACS nunca altera roteador', () => {
+  assert.equal(sistemaPodeEscrever('genieacs', undefined), false);
+  assert.equal(sistemaPodeEscrever('genieacs', 'genieacs,atendehub'), false);
+  assert.equal(sistemaPodeEscrever(undefined, undefined), false);
+});
+
+test('escrita por integração: sem lista vale qualquer outra; com lista, só as listadas', () => {
+  assert.equal(sistemaPodeEscrever('atendehub', undefined), true);
+  assert.equal(sistemaPodeEscrever('atendehub', ''), true);
+  assert.equal(sistemaPodeEscrever('atendehub', 'atendehub, citchat'), true);
+  assert.equal(sistemaPodeEscrever('outro', 'atendehub,citchat'), false);
+});

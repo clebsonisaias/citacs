@@ -38,19 +38,26 @@ export function Sidebar() {
   const [usuario, setUsuario] = useState<UsuarioLogado | null>(null);
   const naLogin = pathname === "/login";
 
-  // Sessão vencida ou senha temporária ainda não trocada: volta para o login.
+  // Sessão vencida (12 h, ou parada além do limite de inatividade) ou senha temporária ainda
+  // não trocada: volta para o login. Confere ao trocar de página e ao voltar para a aba,
+  // porque o layout não remonta e a API derruba a sessão parada.
   useEffect(() => {
     if (naLogin) return;
-    fetch("/api/auth/me")
-      .then(async (r) => {
-        if (r.status === 401) return window.location.replace("/login");
-        if (!r.ok) return;
-        const u = await r.json();
-        if (u.trocarSenha) return window.location.replace("/login");
-        setUsuario(u);
-      })
-      .catch(() => undefined);
-  }, [naLogin]);
+    const conferir = () =>
+      fetch("/api/auth/me")
+        .then(async (r) => {
+          if (r.status === 401) return window.location.replace("/login");
+          if (!r.ok) return;
+          const u = await r.json();
+          if (u.trocarSenha) return window.location.replace("/login");
+          setUsuario(u);
+        })
+        .catch(() => undefined);
+    conferir();
+    const aoVoltar = () => document.visibilityState === "visible" && conferir();
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => document.removeEventListener("visibilitychange", aoVoltar);
+  }, [naLogin, pathname]);
 
   if (naLogin) return null;
 

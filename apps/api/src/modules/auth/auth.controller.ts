@@ -3,7 +3,7 @@ import { IsBoolean, IsIn, IsOptional, IsString, MaxLength, MinLength } from 'cla
 import type { Request, Response } from 'express';
 import { AuthService, Usuario } from './auth.service';
 import { Admin, Publico, SenhaTemporariaOk } from './auth.guard';
-import { COOKIE, lerCookie, Perfil, PERFIS, SESSAO_HORAS } from './auth-util';
+import { COOKIE, lerCookie, opcoesCookie, Perfil, PERFIS, SESSAO_HORAS } from './auth-util';
 import { Auditar, AuditoriaService } from './auditoria.service';
 import { ipReal } from './auditoria-util';
 
@@ -44,13 +44,7 @@ export class AuthController {
     const ip = ipReal(req.headers['x-forwarded-for'], req.socket?.remoteAddress);
     try {
       const { token, usuario } = await this.auth.login(dto.login, dto.senha, ip);
-      res.cookie(COOKIE, token, {
-        httpOnly: true,
-        secure: process.env.NODE_ENV === 'production',
-        sameSite: 'strict',
-        path: '/',
-        maxAge: SESSAO_HORAS * 3600_000,
-      });
+      res.cookie(COOKIE, token, opcoesCookie(SESSAO_HORAS * 3600_000));
       await this.auditoria.registrar(usuario, 'login', null, 'ok', null, ip);
       return usuario;
     } catch (e) {
@@ -66,12 +60,7 @@ export class AuthController {
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await this.auth.logout(lerCookie(req.headers.cookie, COOKIE));
     // B4: os mesmos atributos da criação, senão o navegador pode manter o cookie.
-    res.clearCookie(COOKIE, {
-      path: '/',
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-    });
+    res.clearCookie(COOKIE, opcoesCookie());
   }
 
   @SenhaTemporariaOk()
@@ -87,13 +76,7 @@ export class AuthController {
   async trocarSenha(@Req() req: ReqLogada, @Body() dto: TrocarSenhaDto, @Res({ passthrough: true }) res: Response) {
     // B2: a troca gira a sessão — o cookie passa a valer o token novo.
     const { token } = await this.auth.trocarSenha(req.usuario, req.tokenSessao, dto.atual, dto.nova);
-    res.cookie(COOKIE, token, {
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-      path: '/',
-      maxAge: SESSAO_HORAS * 3600_000,
-    });
+    res.cookie(COOKIE, token, opcoesCookie(SESSAO_HORAS * 3600_000));
   }
 
   /** Sessões ativas do usuário (B2). */
@@ -115,12 +98,7 @@ export class AuthController {
   @HttpCode(204)
   async encerrarTodas(@Req() req: ReqLogada, @Res({ passthrough: true }) res: Response) {
     await this.auth.encerrarTodasSessoes(req.usuario.id);
-    res.clearCookie(COOKIE, {
-      path: '/',
-      httpOnly: true,
-      secure: process.env.NODE_ENV === 'production',
-      sameSite: 'strict',
-    });
+    res.clearCookie(COOKIE, opcoesCookie());
   }
 }
 

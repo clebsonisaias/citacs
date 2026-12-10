@@ -4,6 +4,48 @@ export type Perfil = 'leitura' | 'escrita' | 'admin';
 export const PERFIS: Perfil[] = ['leitura', 'escrita', 'admin'];
 export const COOKIE = 'citacs_sessao';
 export const SESSAO_HORAS = 12;
+/** Sem uso por este tempo, a sessão cai (OWASP: expiração por inatividade). */
+export const SESSAO_INATIVIDADE_MIN = Math.max(Number(process.env.SESSAO_INATIVIDADE_MIN) || 60, 5);
+/** De quanto em quanto tempo o token da sessão é trocado por um novo (rotação). */
+export const SESSAO_ROTACAO_MIN = Math.max(Number(process.env.SESSAO_ROTACAO_MIN) || 30, 5);
+/** Depois de girar, o token antigo ainda vale este tempo (requisições que já estavam no ar). */
+export const SESSAO_GRACA_SEG = 60;
+/** Não grava "último uso" a cada requisição: no máximo uma vez por minuto. */
+const TOQUE_MS = 60_000;
+
+/** Atributos do cookie de sessão: os mesmos ao criar, girar e apagar (senão o navegador guarda dois). */
+export function opcoesCookie(maxAgeMs?: number) {
+  return {
+    httpOnly: true,
+    secure: process.env.NODE_ENV === 'production',
+    sameSite: 'strict' as const,
+    path: '/',
+    ...(maxAgeMs !== undefined ? { maxAge: Math.max(maxAgeMs, 0) } : {}),
+  };
+}
+
+export interface EstadoSessao {
+  criadoEm: Date; // quando ESTE token foi emitido
+  ultimoUso: Date;
+  giradaEm: Date | null; // já foi trocado por outro (está no período de graça)
+  expiraEm: Date; // fim absoluto (12 h desde o login, não renova)
+}
+
+/**
+ * O que fazer com uma sessão válida nesta requisição:
+ * - `inativa`: passou do limite sem uso, derruba;
+ * - `girar`: token velho o bastante, emite um novo (o antigo vale só a graça);
+ * - `tocar`: só atualiza o último uso;
+ * - `ok`: nada a gravar.
+ */
+export function decidirSessao(s: EstadoSessao, agora = Date.now()): 'inativa' | 'girar' | 'tocar' | 'ok' {
+  if (agora - s.ultimoUso.getTime() > SESSAO_INATIVIDADE_MIN * 60_000) return 'inativa';
+  // Faltando menos que a graça para o fim absoluto, não adianta girar.
+  if (!s.giradaEm && agora - s.criadoEm.getTime() >= SESSAO_ROTACAO_MIN * 60_000 && s.expiraEm.getTime() - agora > SESSAO_GRACA_SEG * 1000) {
+    return 'girar';
+  }
+  return agora - s.ultimoUso.getTime() >= TOQUE_MS ? 'tocar' : 'ok';
+}
 export const SENHA_MINIMA = 12;
 
 const scryptAsync = (senha: string, salt: Buffer, tamanho: number) =>

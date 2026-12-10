@@ -77,6 +77,25 @@ export class AuditoriaService implements OnModuleDestroy {
     return { global: +rows[0].global, usuario: +rows[0].usuario, roteadorHora: +rows[0].roteadorHora };
   }
 
+  /**
+   * Freio das alterações feitas por integração (AtendeHub/CITchat): quantas o
+   * sistema fez na janela do freio e quantas o roteador recebeu na última hora,
+   * somando as do painel. As de integração gravam com conta_no_freio = false para
+   * não esgotar o freio global da equipe; por isso entram aqui pela ação.
+   */
+  async contagemIntegracao(login: string, alvo: string, acoes: string[]): Promise<{ sistema: number; roteadorHora: number }> {
+    await this.db();
+    const { rows } = await this.pool.query(
+      `SELECT
+         count(*) FILTER (WHERE login = $1 AND acao = ANY($3) AND quando > now() - make_interval(mins => $4)) AS sistema,
+         count(*) FILTER (WHERE alvo = $2 AND (conta_no_freio OR acao = ANY($3))) AS "roteadorHora"
+       FROM auditoria
+       WHERE resultado <> 'bloqueado' AND quando > now() - interval '1 hour'`,
+      [login, alvo, acoes, FREIO.janelaMin],
+    );
+    return { sistema: +rows[0].sistema, roteadorHora: +rows[0].roteadorHora };
+  }
+
   async listar(limite = 300) {
     await this.db();
     const { rows } = await this.pool.query(
