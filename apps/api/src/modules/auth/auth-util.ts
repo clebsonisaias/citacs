@@ -38,7 +38,7 @@ function lerHash(guardado: string): { ln: number; r: number; p: number; salt: st
   if (!m) return null;
   const [ln, r, p] = [+m[1], +m[2], +m[3]];
   // Teto para um hash adulterado no banco não virar negação de serviço.
-  if (ln < 10 || ln > 17 || r < 1 || r > 16 || p < 1 || p > 16) return null;
+  if (ln < 10 || ln > 16 || r < 1 || r > 8 || p < 1 || p > 4) return null;
   return { ln, r, p, salt: partes[2], hash: partes[3] };
 }
 

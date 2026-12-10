@@ -31,7 +31,7 @@ export const Auditar = (acao: string, opcoes: { freio?: boolean } = {}) => SetMe
 @Injectable()
 export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuditoriaService.name);
-  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
+  private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3, connectionTimeoutMillis: 10_000 });
   private pronto?: Promise<void>;
 
   private db() {

@@ -71,6 +71,7 @@ test('senha: texto puro não é hash e nunca confere', async () => {
 test('senha: parâmetros adulterados no banco são recusados (sem negação de serviço)', async () => {
   assert.equal(ehHashScrypt('scrypt$ln=30,r=8,p=3$YQ==$YQ=='), false);
   assert.equal(ehHashScrypt('scrypt$ln=15,r=99,p=3$YQ==$YQ=='), false);
+  assert.equal(ehHashScrypt("scrypt$ln=17,r=8,p=3$YQ==$YQ=="), false);
   assert.equal(await conferirSenha('x', 'scrypt$ln=30,r=8,p=3$YQ==$YQ=='), false);
 });
 

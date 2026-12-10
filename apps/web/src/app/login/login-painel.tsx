@@ -44,7 +44,14 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 
 /** Só caminhos internos: evita mandar alguém para fora depois do login (open redirect). */
 function destinoSeguro(de: string | null) {
-  return de && de.startsWith("/") && !de.startsWith("//") && !de.includes("\\") ? de : "/"; // "/\\x" o navegador lê como "//x"
+  if (!de || !de.startsWith("/")) return "/";
+  // Resolve como o navegador resolveria ("/\\x", "/\t/x" etc. viram outro site) e só aceita a mesma origem.
+  try {
+    const url = new URL(de, window.location.origin);
+    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : "/";
+  } catch {
+    return "/";
+  }
 }
 
 function mensagemDaApi(corpo: { message?: string | string[] }, padrao: string) {
