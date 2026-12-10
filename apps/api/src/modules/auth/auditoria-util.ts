@@ -9,6 +9,9 @@ export const FREIO = {
   roteadorHoraMax: 3, // o mesmo roteador, por hora
 };
 
+/** Alterações de roteador feitas por integração (AtendeHub/CITchat): contam no freio por roteador. */
+export const ACOES_ESCRITA_INTEGRACAO = ['alterar wifi integração', 'reiniciar roteador integração'];
+
 export interface Contagem {
   global: number;
   usuario: number;
@@ -29,7 +32,7 @@ export function decidirFreio(c: Contagem): string | null {
   return null;
 }
 
-const SEGREDO = /senha|password|pass|secret|token|key/i;
+const SEGREDO = /senha|password|pass|secret|token|key|atual|nova|confirmacao|confirmar|psk|wpa/i;
 
 /** Copia o objeto trocando qualquer campo de senha por "***" (nunca vai senha para o registro). */
 export function semSegredos(valor: unknown): unknown {

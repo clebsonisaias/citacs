@@ -37,20 +37,29 @@ export function Sidebar() {
   const { mobileMenuOpen, setMobileMenuOpen } = useNav();
   const [usuario, setUsuario] = useState<UsuarioLogado | null>(null);
   const naLogin = pathname === "/login";
+  // Páginas públicas (o aviso de privacidade abre sem login, inclusive pelo link da tela de login).
+  const publica = pathname === "/privacidade";
 
-  // Sessão vencida ou senha temporária ainda não trocada: volta para o login.
+  // Sessão vencida (12 h, ou parada além do limite de inatividade) ou senha temporária ainda
+  // não trocada: volta para o login. Confere ao trocar de página e ao voltar para a aba,
+  // porque o layout não remonta e a API derruba a sessão parada.
   useEffect(() => {
     if (naLogin) return;
-    fetch("/api/auth/me")
-      .then(async (r) => {
-        if (r.status === 401) return window.location.replace("/login");
-        if (!r.ok) return;
-        const u = await r.json();
-        if (u.trocarSenha) return window.location.replace("/login");
-        setUsuario(u);
-      })
-      .catch(() => undefined);
-  }, [naLogin]);
+    const conferir = () =>
+      fetch("/api/auth/me")
+        .then(async (r) => {
+          if (r.status === 401) return publica ? undefined : window.location.replace("/login");
+          if (!r.ok) return;
+          const u = await r.json();
+          if (u.trocarSenha) return publica ? undefined : window.location.replace("/login");
+          setUsuario(u);
+        })
+        .catch(() => undefined);
+    conferir();
+    const aoVoltar = () => document.visibilityState === "visible" && conferir();
+    document.addEventListener("visibilitychange", aoVoltar);
+    return () => document.removeEventListener("visibilitychange", aoVoltar);
+  }, [naLogin, publica, pathname]);
 
   if (naLogin) return null;
 

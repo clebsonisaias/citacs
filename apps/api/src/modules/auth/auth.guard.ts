@@ -1,7 +1,7 @@
 import { CanActivate, ExecutionContext, ForbiddenException, Injectable, SetMetadata, UnauthorizedException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { AuthService } from './auth.service';
-import { COOKIE, lerCookie, podeEscrever } from './auth-util';
+import { COOKIE, lerCookie, opcoesCookie, podeEscrever } from './auth-util';
 
 /** Rota aberta sem login (só o login e o logout). */
 export const Publico = () => SetMetadata('publico', true);
@@ -26,14 +26,20 @@ export class AuthGuard implements CanActivate {
 
     const req = ctx.switchToHttp().getRequest();
     const token = lerCookie(req.headers.cookie, COOKIE);
-    const usuario = await this.auth.validar(token);
-    if (!usuario) throw new UnauthorizedException('Faça login');
+    const sessao = await this.auth.validar(token);
+    if (!sessao) throw new UnauthorizedException('Faça login');
+    const { usuario, novo } = sessao;
+    if (novo) {
+      // Rotação: o navegador passa a usar o token novo; o antigo morre em 60 s.
+      ctx.switchToHttp().getResponse().cookie(COOKIE, novo.token, opcoesCookie(novo.expiraEm.getTime() - Date.now()));
+    }
     if (usuario.trocarSenha && !marca('senhaTemporariaOk')) throw new ForbiddenException('Troque a senha temporária antes de continuar');
     if (marca('admin') && usuario.perfil !== 'admin') throw new ForbiddenException('Só o administrador pode fazer isso');
     if (marca('escrita') && !podeEscrever(usuario.perfil)) throw new ForbiddenException('Seu perfil é só de leitura');
 
     req.usuario = usuario;
-    req.tokenSessao = token;
+    // Sempre o token em uso a partir de agora (o novo, se girou): "encerrar outras" não derruba a própria sessão.
+    req.tokenSessao = novo?.token ?? token;
     return true;
   }
 }

@@ -44,7 +44,15 @@ const JSON_HEADERS = { "Content-Type": "application/json" };
 
 /** Só caminhos internos: evita mandar alguém para fora depois do login (open redirect). */
 function destinoSeguro(de: string | null) {
-  return de && de.startsWith("/") && !de.startsWith("//") ? de : "/";
+  if (!de || !de.startsWith("/")) return "/";
+  // Resolve como o navegador resolveria ("/\\x", "/\t/x" etc. viram outro site) e só aceita a mesma origem.
+  try {
+    const url = new URL(de, window.location.origin);
+    // Navega para o href absoluto já conferido: devolver só o pathname reabre a brecha ("/.//x" vira "//x").
+    return url.origin === window.location.origin ? url.href : "/";
+  } catch {
+    return "/";
+  }
 }
 
 function mensagemDaApi(corpo: { message?: string | string[] }, padrao: string) {
@@ -99,7 +107,11 @@ export function LoginPainel() {
       if (!r.ok) {
         setEstado("erro");
         setErro(
-          r.status === 401 ? "Usuário ou senha inválidos." : r.status === 429 ? mensagemDaApi(corpo, "Muitas tentativas.") : "Não foi possível entrar agora. Tente de novo.",
+          r.status === 401
+            ? "Usuário ou senha inválidos."
+            : r.status === 429 || r.status === 400
+              ? mensagemDaApi(corpo, "Não foi possível entrar agora. Tente de novo.") // 400: temporária vencida ou já usada
+              : "Não foi possível entrar agora. Tente de novo.",
         );
         return;
       }
@@ -276,6 +288,7 @@ export function LoginPainel() {
         <footer className={s.rodape}>
           <span>SESSÃO CIFRADA · TLS</span>
           <span>ACESSO REGISTRADO</span>
+          <a href="/privacidade">Privacidade</a>
         </footer>
       </section>
     </main>

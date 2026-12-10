@@ -5,7 +5,9 @@ services:
     container_name: citacs-postgres
     environment:
       POSTGRES_USER: citacs
-      POSTGRES_PASSWORD: citacs_secure_pass
+      # A1: sem senha escrita no repo (é público). Defina POSTGRES_PASSWORD como
+      # segredo no Coolify e rode a rotação da senha antiga (ver docs/PENDENCIAS-SEGURANCA.md).
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?defina a senha no Coolify}
       POSTGRES_DB: citacs
     volumes:
       - citacs_pgdata:/var/lib/postgresql/data
@@ -34,21 +36,40 @@ services:
       NODE_ENV: production
       PORT: 4000
       GENIEACS_NBI_URL: ${GENIEACS_NBI_URL:-http://nbi:7557}
-      DATABASE_URL: postgresql://citacs:citacs_secure_pass@citacs-postgres:5432/citacs?schema=public
+      # B9: credencial do NBI do GenieACS (opcional; sem ela, segue sem autenticação na rede interna).
+      GENIEACS_NBI_USER: ${GENIEACS_NBI_USER:-}
+      GENIEACS_NBI_PASS: ${GENIEACS_NBI_PASS:-}
+      # A1: a URL do banco vem do segredo do Coolify — nunca com senha escrita aqui.
+      DATABASE_URL: ${DATABASE_URL:?defina no Coolify}
       REDIS_HOST: citacs-redis
       REDIS_PORT: 6379
+      # M1: origem permitida no CORS (o web). Sem ela, vale https://acs.citmax.com.br.
+      WEB_ORIGIN: ${WEB_ORIGIN:-https://acs.citmax.com.br}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
       OPENAI_ALLOWED_TENANTS: ${OPENAI_ALLOWED_TENANTS:-citmax,netgo}
+      # M6: mensagens de IA por usuário por hora (padrão 30).
+      AI_CHAT_LIMITE_HORA: ${AI_CHAT_LIMITE_HORA:-30}
       TELEGRAM_BOT_TOKEN: ${TELEGRAM_BOT_TOKEN:-}
       # SGP da NetGo (só leitura). Sem SGP_TOKEN a integração fica desligada.
       SGP_URL: ${SGP_URL:-https://conect.sgp.net.br}
       SGP_APP: ${SGP_APP:-citas}
       SGP_TOKEN: ${SGP_TOKEN:-}
-      JWT_SECRET: ${JWT_SECRET:-citacs_secret_key}
       # Integração do AtendeHub (só leitura). Só o sha256 da chave:
-      # INTEGRACAO_CHAVES=atendehub:<hash>. Vazia = rota recusa todo mundo.
+      # INTEGRACAO_CHAVES=atendehub:<hash>,genieacs:<hash>. Vazia = rota recusa todo mundo.
+      # C1: a chave do GenieACS (sistema `genieacs`) é obrigatória para o /api/ztp/provision-info.
       INTEGRACAO_CHAVES: ${INTEGRACAO_CHAVES:-}
       INTEGRACAO_LIMITE_MIN: ${INTEGRACAO_LIMITE_MIN:-60}
+      # Quem pode ALTERAR roteador pela integração (vazio = qualquer chave menos a "genieacs").
+      INTEGRACAO_SISTEMAS_ESCRITA: ${INTEGRACAO_SISTEMAS_ESCRITA:-}
+      INTEGRACAO_ESCRITA_MAX: ${INTEGRACAO_ESCRITA_MAX:-30}
+      # Sessão: cai após N minutos sem uso; o token é trocado a cada N minutos de uso.
+      SESSAO_INATIVIDADE_MIN: ${SESSAO_INATIVIDADE_MIN:-60}
+      SESSAO_ROTACAO_MIN: ${SESSAO_ROTACAO_MIN:-30}
+      # C1: limite de provision-info por IP por minuto (padrão 30).
+      ZTP_LIMITE_IP_MIN: ${ZTP_LIMITE_IP_MIN:-30}
+      # LGPD: retenção da auditoria e do ztp_logs (dias); o expurgo roda 1x por dia.
+      RETENCAO_DIAS: ${RETENCAO_DIAS:-180}
+      RETENCAO_AUTOMATICA: ${RETENCAO_AUTOMATICA:-true}
     networks:
       - citacs-network
       - mqkobhd3qvrkco4raqdtl5rt # Rede interna do serviço GenieACS no Coolify

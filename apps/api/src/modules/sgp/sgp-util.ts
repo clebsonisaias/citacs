@@ -14,6 +14,9 @@ export interface ClienteSgp {
   macConectado?: string | null;
   downloadMb?: number | null;
   uploadMb?: number | null;
+  /** Situação do contrato no SGP (ex.: ativo, cancelado), quando a resposta traz. */
+  status?: string | null;
+  contrato?: string | number | null;
 }
 
 export const normalizarLogin = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();
@@ -152,5 +155,7 @@ export function extrairCliente(resposta: unknown): ClienteSgp | null {
     macConectado,
     downloadMb,
     uploadMb,
+    status: texto(s['status']) ?? texto(s['contrato_status']),
+    contrato: typeof s['contrato'] === 'number' ? (s['contrato'] as number) : texto(s['contrato']) ?? texto(s['contrato_id']),
   };
 }

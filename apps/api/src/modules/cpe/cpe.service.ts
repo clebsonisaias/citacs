@@ -407,7 +407,7 @@ export class CpeService {
    */
   async obterDiagnosticoLinhaTr143(cpeId: string): Promise<any> {
     const [cpe, ping, speed] = await Promise.all([
-      this.genieacsService.getDevice(cpeId),
+      this.genieacsService.getDeviceById(cpeId),
       this.genieacsService.getPingDiagnostics(cpeId).catch(() => null),
       this.genieacsService.getSpeedtestDiagnostics(cpeId).catch(() => null),
     ]);

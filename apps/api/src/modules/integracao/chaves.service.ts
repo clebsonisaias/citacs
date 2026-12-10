@@ -46,6 +46,11 @@ export class ChavesIntegracaoService implements OnModuleDestroy {
       () => undefined,
       (e) => {
         this.pronto = undefined;
+        // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
+        if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
+          this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
+          return undefined;
+        }
         throw e;
       },
     ));
