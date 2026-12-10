@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS auditoria (
   detalhe jsonb,
   conta_no_freio boolean NOT NULL DEFAULT false
 );
+CREATE INDEX IF NOT EXISTS auditoria_quando ON auditoria (quando DESC);
 -- Tabelas criadas pela própria API em runtime têm a API como dona, e o REVOKE não vale
 -- para o dono. Passa as duas ao administrador ANTES dos GRANT/REVOKE abaixo.
 ALTER TABLE public.ztp_logs OWNER TO CURRENT_USER;
