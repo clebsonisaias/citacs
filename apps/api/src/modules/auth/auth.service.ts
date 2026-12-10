@@ -160,8 +160,8 @@ export class AuthService implements OnModuleDestroy {
     }
     await this.limparFalhas(`login:${login}`);
     const token = novoToken();
-    // Faxina: vencidas e paradas além do limite de inatividade.
-    await this.pool.query(`DELETE FROM sessoes WHERE expira_em < now() OR ultimo_uso < now() - make_interval(mins => $1)`, [SESSAO_INATIVIDADE_MIN]);
+    // Faxina: vencidas e paradas além do limite de inatividade (os girados ficam até o fim, para detectar reúso).
+    await this.pool.query(`DELETE FROM sessoes WHERE expira_em < now() OR (girada_em IS NULL AND ultimo_uso < now() - make_interval(mins => $1))`, [SESSAO_INATIVIDADE_MIN]);
     await this.pool.query(
       `INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, now() + make_interval(hours => $3))`,
       [hashToken(token), u.id, SESSAO_HORAS],
