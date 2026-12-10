@@ -2,9 +2,9 @@ import { CallHandler, ExecutionContext, HttpException, HttpStatus, Injectable, L
 import { Reflector } from '@nestjs/core';
 import { Pool } from 'pg';
 import { Observable, tap } from 'rxjs';
-import { Contagem, decidirFreio, FREIO, ipReal, semSegredos } from './auditoria-util';
+import { ACOES_ESCRITA_INTEGRACAO, Contagem, decidirFreio, FREIO, ipReal, semSegredos } from './auditoria-util';
 
-export type Resultado = 'ok' | 'erro' | 'bloqueado';
+export type Resultado = 'ok' | 'erro' | 'bloqueado' | 'pendente';
 interface Quem {
   id?: number;
   login: string;
@@ -67,33 +67,77 @@ export class AuditoriaService implements OnModuleDestroy {
     await this.db();
     const { rows } = await this.pool.query(
       `SELECT
-         count(*) FILTER (WHERE quando > now() - make_interval(mins => $3)) AS global,
-         count(*) FILTER (WHERE quando > now() - make_interval(mins => $3) AND usuario_id = $1) AS usuario,
-         count(*) FILTER (WHERE alvo = $2) AS "roteadorHora"
+         count(*) FILTER (WHERE conta_no_freio AND quando > now() - make_interval(mins => $3)) AS global,
+         count(*) FILTER (WHERE conta_no_freio AND quando > now() - make_interval(mins => $3) AND usuario_id = $1) AS usuario,
+         -- o roteador soma as alterações do painel e as da integração
+         count(*) FILTER (WHERE alvo = $2 AND (conta_no_freio OR acao = ANY($4))) AS "roteadorHora"
        FROM auditoria
-       WHERE conta_no_freio AND resultado <> 'bloqueado' AND quando > now() - interval '1 hour'`,
-      [usuarioId, alvo, FREIO.janelaMin],
+       WHERE resultado <> 'bloqueado' AND quando > now() - interval '1 hour'`,
+      [usuarioId, alvo, FREIO.janelaMin, ACOES_ESCRITA_INTEGRACAO],
     );
     return { global: +rows[0].global, usuario: +rows[0].usuario, roteadorHora: +rows[0].roteadorHora };
   }
 
   /**
-   * Freio das alterações feitas por integração (AtendeHub/CITchat): quantas o
-   * sistema fez na janela do freio e quantas o roteador recebeu na última hora,
-   * somando as do painel. As de integração gravam com conta_no_freio = false para
-   * não esgotar o freio global da equipe; por isso entram aqui pela ação.
+   * Freio das alterações feitas por integração (AtendeHub/CITchat), à prova de corrida:
+   * sob um lock do banco, conta o que o sistema fez na janela do freio e o que o roteador
+   * recebeu na última hora (painel + integração) e, se couber, já grava a alteração como
+   * `pendente` antes de executar. Requisições simultâneas esperam o lock e enxergam a
+   * reserva das anteriores. Gravam com conta_no_freio = false para não esgotar o freio
+   * global da equipe. Devolve o id da reserva, ou o motivo do bloqueio (já registrado).
    */
-  async contagemIntegracao(login: string, alvo: string, acoes: string[]): Promise<{ sistema: number; roteadorHora: number }> {
+  async reservarIntegracao(
+    quem: Quem,
+    acao: string,
+    alvo: string,
+    detalhe: unknown,
+    ip: string | null,
+    maxSistema: number,
+  ): Promise<{ id: number } | { motivo: string }> {
     await this.db();
-    const { rows } = await this.pool.query(
-      `SELECT
-         count(*) FILTER (WHERE login = $1 AND acao = ANY($3) AND quando > now() - make_interval(mins => $4)) AS sistema,
-         count(*) FILTER (WHERE alvo = $2 AND (conta_no_freio OR acao = ANY($3))) AS "roteadorHora"
-       FROM auditoria
-       WHERE resultado <> 'bloqueado' AND quando > now() - interval '1 hour'`,
-      [login, alvo, acoes, FREIO.janelaMin],
-    );
-    return { sistema: +rows[0].sistema, roteadorHora: +rows[0].roteadorHora };
+    const c = await this.pool.connect();
+    try {
+      await c.query('BEGIN');
+      await c.query(`SELECT pg_advisory_xact_lock(hashtext('citacs:freio-integracao'))`);
+      const { rows } = await c.query(
+        `SELECT
+           count(*) FILTER (WHERE login = $1 AND acao = ANY($3) AND quando > now() - make_interval(mins => $4)) AS sistema,
+           count(*) FILTER (WHERE alvo = $2 AND (conta_no_freio OR acao = ANY($3))) AS "roteadorHora"
+         FROM auditoria
+         WHERE resultado <> 'bloqueado' AND quando > now() - interval '1 hour'`,
+        [quem.login, alvo, ACOES_ESCRITA_INTEGRACAO, FREIO.janelaMin],
+      );
+      const sistema = +rows[0].sistema;
+      const roteadorHora = +rows[0].roteadorHora;
+      const motivo =
+        roteadorHora >= FREIO.roteadorHoraMax
+          ? `Freio: este roteador já recebeu ${roteadorHora} alterações na última hora. Aguarde antes de mexer de novo.`
+          : sistema >= maxSistema
+            ? `Freio: a integração fez ${sistema} alterações em ${FREIO.janelaMin} minutos. Aguarde alguns minutos.`
+            : null;
+      const { rows: ins } = await c.query(
+        `INSERT INTO auditoria (usuario_id, login, ip, acao, alvo, resultado, detalhe, conta_no_freio)
+         VALUES (NULL, $1, $2, $3, $4, $5, $6, false) RETURNING id`,
+        [quem.login, ip, acao, alvo, motivo ? 'bloqueado' : 'pendente', JSON.stringify(semSegredos(motivo ? { ...(detalhe as object), motivo } : detalhe) ?? null)],
+      );
+      await c.query('COMMIT');
+      return motivo ? { motivo } : { id: Number(ins[0].id) };
+    } catch (e) {
+      await c.query('ROLLBACK').catch(() => undefined);
+      throw e; // sem conseguir contar, não altera o roteador (falha fechada)
+    } finally {
+      c.release();
+    }
+  }
+
+  /** Fecha a reserva com o resultado da alteração. */
+  async concluirReserva(id: number, resultado: 'ok' | 'erro', detalhe: unknown) {
+    try {
+      await this.pool.query(`UPDATE auditoria SET resultado = $2, detalhe = $3 WHERE id = $1`, [id, resultado, JSON.stringify(semSegredos(detalhe) ?? null)]);
+    } catch (e) {
+      // A reserva fica como "pendente" e segue contando no freio; só o resultado se perde.
+      this.logger.error(`Falha ao concluir a reserva ${id}: ${(e as Error).message}`);
+    }
   }
 
   async listar(limite = 300) {

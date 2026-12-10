@@ -12,10 +12,10 @@ um usuário só DML (ela registra um aviso no log e segue).
 # Com o usuário administrador do banco (nunca com o usuário da API):
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/001-senha-temporaria-expiracao.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/002-usuario-app-dml.sql
-psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-sessao-inatividade-rotacao.sql
+psql "$DATABASE_URL_ADMIN" -f docs/migrations/004-sessao-inatividade-rotacao.sql
 ```
 
-Ordem: **001, 002, 003**. Todas são idempotentes (dá para rodar de novo). A 003 precisa
+Ordem: **001 antes da 002**; a 004 não depende das outras. Todas são idempotentes (dá para rodar de novo). A 004 precisa
 estar aplicada ANTES de subir a versão da API que a usa, se a API já roda com o usuário só DML.
 
 ## Arquivos
@@ -24,7 +24,7 @@ estar aplicada ANTES de subir a versão da API que a usa, se a API já roda com 
 |---|---|
 | `001-senha-temporaria-expiracao.sql` | Coluna `senha_temporaria_expira_em` (M3), tabelas `senhas_anteriores` (B6) e `tentativas_login` (M2) |
 | `002-usuario-app-dml.sql` | Usuário `citacs_app` só com SELECT/INSERT/UPDATE/DELETE (M5) |
-| `003-sessao-inatividade-rotacao.sql` | Colunas `ultimo_uso` e `girada_em` em `sessoes` (inatividade e rotação do token) |
+| `004-sessao-inatividade-rotacao.sql` | Colunas `ultimo_uso`, `girada_em` e `familia` em `sessoes` (inatividade, rotação e família do token) |
 
 ## Depois de aplicar a 002
 

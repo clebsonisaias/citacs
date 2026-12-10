@@ -10,8 +10,7 @@ import {
   senhaFraca,
   SENHA_MINIMA,
   senhaTemporaria,
-  SESSAO_GRACA_SEG,
-  SESSAO_HORAS,
+    SESSAO_HORAS,
   SESSAO_INATIVIDADE_MIN,
 } from './auth-util';
 
@@ -48,7 +47,10 @@ CREATE TABLE IF NOT EXISTS sessoes (
 -- Inatividade e rotação do token (sessão): bancos antigos ganham as colunas sem derrubar ninguém.
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS ultimo_uso timestamptz NOT NULL DEFAULT now();
 ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS girada_em timestamptz;
+-- Família: o token do login e todos os que nasceram dele por rotação (o "Sair" e o reúso derrubam a família toda).
+ALTER TABLE sessoes ADD COLUMN IF NOT EXISTS familia text NOT NULL DEFAULT gen_random_uuid()::text;
 CREATE INDEX IF NOT EXISTS idx_sessoes_usuario ON sessoes(usuario_id);
+CREATE INDEX IF NOT EXISTS idx_sessoes_familia ON sessoes(familia);
 -- Histórico das últimas senhas (B6): impede reutilizar as 5 anteriores.
 CREATE TABLE IF NOT EXISTS senhas_anteriores (
   id serial PRIMARY KEY,
@@ -191,24 +193,33 @@ export class AuthService implements OnModuleDestroy {
     const { _criadoEm, _ultimoUso, _giradaEm, _expiraEm, ...usuario } = r;
     const decisao = decidirSessao({ criadoEm: _criadoEm, ultimoUso: _ultimoUso, giradaEm: _giradaEm, expiraEm: _expiraEm });
 
+    if (decisao === 'reuso') {
+      // Token já trocado voltando depois da graça: alguém tem uma cópia. Derruba a família inteira
+      // (inclusive o token novo que nasceu dele), e a pessoa entra de novo.
+      await this.pool.query(`DELETE FROM sessoes WHERE familia = (SELECT familia FROM sessoes WHERE token_hash = $1)`, [hash]);
+      this.logger.warn(`Sessão derrubada: token antigo reutilizado após a rotação (usuário ${usuario.login})`);
+      return null;
+    }
     if (decisao === 'inativa') {
       await this.pool.query(`DELETE FROM sessoes WHERE token_hash = $1`, [hash]);
       return null;
     }
     if (decisao === 'girar') {
-      // Só uma requisição gira: as outras, simultâneas, seguem com o token antigo dentro da graça.
-      const marcou = await this.pool.query(
-        `UPDATE sessoes SET girada_em = now(), ultimo_uso = now(),
-                expira_em = LEAST(expira_em, now() + make_interval(secs => $2))
-         WHERE token_hash = $1 AND girada_em IS NULL`,
-        [hash, SESSAO_GRACA_SEG],
+      // Um comando só (atômico): marca o antigo como girado e cria o novo na mesma família e com o
+      // mesmo fim absoluto. Só uma requisição ganha; as simultâneas seguem com o antigo na graça.
+      const novo = novoToken();
+      const { rows: criada } = await this.pool.query(
+        `WITH velho AS (
+           UPDATE sessoes SET girada_em = now(), ultimo_uso = now()
+           WHERE token_hash = $1 AND girada_em IS NULL
+           RETURNING usuario_id, expira_em, familia
+         )
+         INSERT INTO sessoes (token_hash, usuario_id, expira_em, familia)
+         SELECT $2, usuario_id, expira_em, familia FROM velho
+         RETURNING expira_em`,
+        [hash, hashToken(novo)],
       );
-      if (marcou.rowCount) {
-        const novo = novoToken();
-        // O fim absoluto passa para o token novo: girar não estica a sessão.
-        await this.pool.query(`INSERT INTO sessoes (token_hash, usuario_id, expira_em) VALUES ($1, $2, $3)`, [hashToken(novo), usuario.id, _expiraEm]);
-        return { usuario, novo: { token: novo, expiraEm: new Date(_expiraEm) } };
-      }
+      if (criada[0]) return { usuario, novo: { token: novo, expiraEm: new Date(criada[0].expira_em) } };
     } else if (decisao === 'tocar') {
       await this.pool.query(`UPDATE sessoes SET ultimo_uso = now() WHERE token_hash = $1`, [hash]);
     }
@@ -218,13 +229,9 @@ export class AuthService implements OnModuleDestroy {
   async logout(token?: string) {
     if (!token) return;
     await this.db();
-    // Apaga a sessão e, junto, os tokens já girados do mesmo usuário que ainda estão na graça
-    // de 60 s: um token antigo copiado não sobrevive ao "Sair".
-    await this.pool.query(
-      `DELETE FROM sessoes WHERE token_hash = $1
-          OR (girada_em IS NOT NULL AND usuario_id = (SELECT usuario_id FROM sessoes WHERE token_hash = $1))`,
-      [hashToken(token)],
-    );
+    // Apaga a família inteira: este token, os já girados que vieram antes e os que nasceram dele.
+    // Uma cópia antiga (ou já girada por outra pessoa) não sobrevive ao "Sair".
+    await this.pool.query(`DELETE FROM sessoes WHERE familia = (SELECT familia FROM sessoes WHERE token_hash = $1)`, [hashToken(token)]);
   }
 
   /** Troca a própria senha; gira a sessão atual, derruba as outras e registra o histórico (B2, B6). */

@@ -1,4 +1,4 @@
-import { Controller, Get, Post, Delete, Param, Query, Body } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, Post, Query } from '@nestjs/common';
 import { CpeService } from './cpe.service';
 import { IsIn, IsInt, IsOptional, IsString, IsUrl, Length, Matches, Max, MaxLength, Min } from 'class-validator';
 import { Admin, Escrita } from '../auth/auth.guard';
@@ -29,7 +29,7 @@ class PingDto {
 }
 
 class SpeedtestDto {
-  @IsOptional() @IsUrl({ protocols: ['http', 'https'], require_protocol: true }, { message: 'Endereço de teste inválido' }) @MaxLength(300)
+  @IsOptional() @IsUrl({ protocols: ['http', 'https'], require_protocol: true, require_tld: false }, { message: 'Endereço de teste inválido' }) @MaxLength(300)
   downloadUrl?: string;
 }
 
@@ -98,6 +98,10 @@ export class CpeController {
   @Auditar('wifi', { freio: true })
   @Post(':id/wifi')
   async configureWifi(@Param('id') id: string, @Body() body: WifiDto) {
+    // O serviço prefixa "NetGo_": o nome final precisa caber nos 32 bytes do SSID.
+    if (body.ssid && Buffer.byteLength(`NetGo_${body.ssid.replace(/^NetGo_/i, '').trim()}`) > 32) {
+      throw new BadRequestException('O nome da rede Wi-Fi está longo demais');
+    }
     return this.cpeService.configureWifi(id, body.band, { ssid: body.ssid, password: body.password, channel: body.channel });
   }
 

@@ -32,13 +32,16 @@ export interface EstadoSessao {
 }
 
 /**
- * O que fazer com uma sessão válida nesta requisição:
+ * O que fazer com uma sessão nesta requisição:
+ * - `reuso`: token já girado apresentado depois da graça (cópia roubada ou repetida),
+ *   derruba a família inteira (o token antigo e todos os que vieram dele);
  * - `inativa`: passou do limite sem uso, derruba;
  * - `girar`: token velho o bastante, emite um novo (o antigo vale só a graça);
  * - `tocar`: só atualiza o último uso;
  * - `ok`: nada a gravar.
  */
-export function decidirSessao(s: EstadoSessao, agora = Date.now()): 'inativa' | 'girar' | 'tocar' | 'ok' {
+export function decidirSessao(s: EstadoSessao, agora = Date.now()): 'reuso' | 'inativa' | 'girar' | 'tocar' | 'ok' {
+  if (s.giradaEm && agora - s.giradaEm.getTime() > SESSAO_GRACA_SEG * 1000) return 'reuso';
   if (agora - s.ultimoUso.getTime() > SESSAO_INATIVIDADE_MIN * 60_000) return 'inativa';
   // Faltando menos que a graça para o fim absoluto, não adianta girar.
   if (!s.giradaEm && agora - s.criadoEm.getTime() >= SESSAO_ROTACAO_MIN * 60_000 && s.expiraEm.getTime() - agora > SESSAO_GRACA_SEG * 1000) {

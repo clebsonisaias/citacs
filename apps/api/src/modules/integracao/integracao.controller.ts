@@ -14,20 +14,21 @@ import {
   ServiceUnavailableException,
   UseGuards,
 } from '@nestjs/common';
+import { Transform } from 'class-transformer';
 import { IsIn, IsOptional, IsString, Length, Matches, MaxLength } from 'class-validator';
 import { Publico } from '../auth/auth.guard';
 import { AuditoriaService } from '../auth/auditoria.service';
-import { FREIO, ipReal } from '../auth/auditoria-util';
+import { ipReal } from '../auth/auditoria-util';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { CpeService } from '../cpe/cpe.service';
 import { diagnosticar } from '../genieacs/diagnostico';
 import { IntegracaoGuard } from './integracao.guard';
 import { confere, consultaNbi, INTEGRACAO_ESCRITA_MAX, lerBusca, nomeAtendente, projetar, sistemaPodeEscrever } from './integracao-util';
 
-const ACOES_ESCRITA_INTEGRACAO = ['alterar wifi integração', 'reiniciar roteador integração'];
-
 /** Corpo validado no servidor (o ValidationPipe global recusa o que fugir disto e descarta campo extra). */
 class AlterarWifiIntegracaoDto {
+  // O login vem cru do SGP: espaço nas pontas é tirado antes de validar.
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString() @Length(1, 64) @Matches(/^[A-Za-z0-9._@-]+$/, { message: 'PPPoE inválido' }) pppoe: string;
   @IsOptional() @IsString() @MaxLength(32) ssid?: string;
   // WPA2/WPA3: 8 a 63 caracteres imprimíveis.
@@ -38,6 +39,8 @@ class AlterarWifiIntegracaoDto {
 }
 
 class ReiniciarIntegracaoDto {
+  // O login vem cru do SGP: espaço nas pontas é tirado antes de validar.
+  @Transform(({ value }) => (typeof value === 'string' ? value.trim() : value))
   @IsString() @Length(1, 64) @Matches(/^[A-Za-z0-9._@-]+$/, { message: 'PPPoE inválido' }) pppoe: string;
 }
 
@@ -116,12 +119,16 @@ export class IntegracaoController {
       const limpo = body.ssid.replace(/^NetGo_/i, '').trim();
       if (!limpo) throw new BadRequestException('O nome da rede Wi-Fi não pode ser vazio');
       ssidFormatado = `NetGo_${limpo}`;
-      // SSID tem no máximo 32 bytes; o da 5 GHz ganha " 5G".
-      if (Buffer.byteLength(`${ssidFormatado} 5G`) > 32) throw new BadRequestException('O nome da rede Wi-Fi está longo demais');
     }
     if (!ssidFormatado && !body.senha) throw new BadRequestException('Informe o nome ou a senha do Wi-Fi');
 
     const banda = body.banda || 'ambas';
+    const ssid5 = ssidFormatado
+      ? (ssidFormatado.endsWith(' 5G') || ssidFormatado.endsWith('_5G') ? ssidFormatado : `${ssidFormatado} 5G`)
+      : undefined;
+    // SSID tem no máximo 32 bytes: confere o nome final de cada banda que vai mudar.
+    const finais = [banda !== '5GHz' ? ssidFormatado : undefined, banda !== '2.4GHz' ? ssid5 : undefined];
+    if (finais.some((n) => n && Buffer.byteLength(n) > 32)) throw new BadRequestException('O nome da rede Wi-Fi está longo demais');
     return this.escritaIntegracao(req, 'alterar wifi integração', login, { ssid: ssidFormatado, banda }, async (cpe) => {
       const resultados: Record<string, any> = {};
       if (banda === '2.4GHz' || banda === 'ambas') {
@@ -131,9 +138,6 @@ export class IntegracaoController {
         });
       }
       if (banda === '5GHz' || banda === 'ambas') {
-        const ssid5 = ssidFormatado
-          ? (ssidFormatado.endsWith(' 5G') || ssidFormatado.endsWith('_5G') ? ssidFormatado : `${ssidFormatado} 5G`)
-          : undefined;
         resultados['5GHz'] = await this.cpeService.configureWifi(cpe.id, '5GHz', {
           ssid: ssid5,
           password: body.senha,
@@ -189,24 +193,15 @@ export class IntegracaoController {
 
     const cpe = await this.obterCpePorLogin(login);
 
-    const c = await this.auditoria.contagemIntegracao(quem.login, cpe.id, ACOES_ESCRITA_INTEGRACAO);
-    const motivo =
-      c.roteadorHora >= FREIO.roteadorHoraMax
-        ? `Freio: este roteador já recebeu ${c.roteadorHora} alterações na última hora. Aguarde antes de mexer de novo.`
-        : c.sistema >= INTEGRACAO_ESCRITA_MAX
-          ? `Freio: a integração fez ${c.sistema} alterações em ${FREIO.janelaMin} minutos. Aguarde alguns minutos.`
-          : null;
-    if (motivo) {
-      void this.auditoria.registrar(quem, acao, cpe.id, 'bloqueado', { ...detalhe, motivo }, ip);
-      throw new HttpException(motivo, HttpStatus.TOO_MANY_REQUESTS);
-    }
+    const reserva = await this.auditoria.reservarIntegracao(quem, acao, cpe.id, detalhe, ip, INTEGRACAO_ESCRITA_MAX);
+    if ('motivo' in reserva) throw new HttpException(reserva.motivo, HttpStatus.TOO_MANY_REQUESTS);
 
     try {
       const r = await executar(cpe);
-      void this.auditoria.registrar(quem, acao, cpe.id, 'ok', detalhe, ip);
+      await this.auditoria.concluirReserva(reserva.id, 'ok', detalhe);
       return r;
     } catch (e) {
-      void this.auditoria.registrar(quem, acao, cpe.id, 'erro', { ...detalhe, erro: (e as Error).message }, ip);
+      await this.auditoria.concluirReserva(reserva.id, 'erro', { ...detalhe, erro: (e as Error).message });
       throw e;
     }
   }

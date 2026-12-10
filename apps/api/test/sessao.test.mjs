@@ -27,6 +27,11 @@ test('sessão: token com 30 min ou mais gira, uma vez só', () => {
   assert.notEqual(decidirSessao(sessao({ criadoEm: new Date(agora - 31 * MIN), giradaEm: new Date(agora - 10_000) }), agora), 'girar');
 });
 
+test('sessão: token girado vale só na graça; depois disso é reúso (derruba a família)', () => {
+  assert.notEqual(decidirSessao(sessao({ giradaEm: new Date(agora - 30_000) }), agora), 'reuso');
+  assert.equal(decidirSessao(sessao({ giradaEm: new Date(agora - 61_000) }), agora), 'reuso');
+});
+
 test('sessão: perto do fim absoluto não gira (girar não estica a sessão)', () => {
   assert.notEqual(decidirSessao(sessao({ criadoEm: new Date(agora - 31 * MIN), expiraEm: new Date(agora + 30_000) }), agora), 'girar');
 });

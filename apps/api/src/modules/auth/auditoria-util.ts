@@ -9,6 +9,9 @@ export const FREIO = {
   roteadorHoraMax: 3, // o mesmo roteador, por hora
 };
 
+/** Alterações de roteador feitas por integração (AtendeHub/CITchat): contam no freio por roteador. */
+export const ACOES_ESCRITA_INTEGRACAO = ['alterar wifi integração', 'reiniciar roteador integração'];
+
 export interface Contagem {
   global: number;
   usuario: number;
