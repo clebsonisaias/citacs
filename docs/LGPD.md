@@ -32,7 +32,7 @@ nem no repositório.
 - GenieACS, SGP e AtendeHub/CITchat: sistemas do próprio provedor, cada um com chave própria.
 - OpenAI (Copilot): recebe nome, login PPPoE, plano, bairro, cidade e dados técnicos
   do roteador quando um técnico pede diagnóstico. IP, MAC, endereço completo, SSID e
-  senhas são retirados antes (`copilot-util.ts`). É transferência internacional (art. 33):
+  senhas são retirados antes (`paraIa` e `wifiSemIdentificacao` em `copilot-util.ts`). É transferência internacional (art. 33):
   conferir o contrato/DPA do fornecedor.
 
 ## 4. Pedidos do titular (art. 18)
@@ -42,11 +42,18 @@ Prazo de resposta: até 15 dias (art. 19, II). Registrar cada pedido.
 **Cliente (assinante)** — pelo login PPPoE completo, só administrador:
 
 ```bash
-# Acesso/confirmação: o que o CITacs guarda desse cliente
-GET  /api/lgpd/assinante?login=<pppoe>
-# Exclusão: anonimiza ztp_logs e as linhas de auditoria que citam o login
+# Acesso/confirmação: o que o CITacs guarda desse cliente (POST para o login não ir para log de proxy)
+POST /api/lgpd/assinante           {"login": "<pppoe>"}
+# Exclusão: anonimiza o ztp_logs do login (e de todos os registros do mesmo serial)
+# e as linhas de auditoria em que o login aparece num valor de texto
 POST /api/lgpd/assinante/excluir   {"login": "<pppoe>"}
 ```
+
+O login é comparado sem ligar para maiúsculas e como palavra inteira (`joao.silva`
+não pega `joao.silva2`). Se nada for encontrado, a resposta diz `encontrado: false`:
+confira o login. Um pedido que pegaria mais de 500 linhas da auditoria é recusado
+(login genérico demais). Fica de fora o identificador do equipamento (`alvo` da
+auditoria), que não é dado do cliente por si só.
 
 Depois, atender o mesmo pedido no SGP e no GenieACS (o CITacs avisa na resposta).
 A trilha registra o pedido com um resumo sha256 do login, não o login.
@@ -60,6 +67,7 @@ O expurgo roda sozinho 1x por dia (5 min após subir a API e depois a cada 24 h)
 apaga `auditoria` e `ztp_logs` mais velhos que `RETENCAO_DIAS` (30 a 3650, padrão 180),
 sessões vencidas e tentativas de login com mais de 1 dia. Rodar na hora:
 `POST /api/lgpd/retencao` (admin). Desligar: `RETENCAO_AUTOMATICA=false`.
+Se mudar o prazo ou desligar, atualize o texto da página `/privacidade` (diz 180 dias).
 
 ## 6. Segurança do banco
 

@@ -24,6 +24,11 @@ export function resumoLogin(login: string): string {
 
 /** Erro do Postgres "função não existe" (migração 005 ainda não aplicada). */
 export const semFuncao = (e: unknown) => (e as { code?: string })?.code === '42883';
+/** Erro do Postgres "tabela não existe" (ztp_logs nasce na 1ª chamada do ZTP). */
+export const semTabela = (e: unknown) => (e as { code?: string })?.code === '42P01';
+
+/** Escapa o login para usar numa expressão regular do Postgres. */
+export const escaparRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 interface Consulta {
   query(sql: string, params?: unknown[]): Promise<{ rows: any[]; rowCount: number | null }>;
@@ -43,3 +48,9 @@ export async function viaFuncao(pool: Consulta, funcao: string, params: unknown[
     return direto();
   }
 }
+
+/** Regex (Postgres, já em minúsculas) do login como palavra inteira dentro de um texto. */
+export const regexLogin = (login: string) => `(^|[^a-z0-9._@-])${escaparRegex(login.trim().toLowerCase())}($|[^a-z0-9._@-])`;
+
+/** Máximo de linhas da auditoria que um pedido de exclusão pode anonimizar. */
+export const LIMITE_ANONIMIZAR = 500;

@@ -186,13 +186,25 @@ export class ZtpService implements OnModuleDestroy {
     if (!pppoeSenha) {
       await this.pool
         .query(
-          `INSERT INTO ztp_logs (serial, mac, fabricante, modelo, status, detalhes) VALUES ($1, $2, $3, $4, 'PENDENTE_SGP', $5)`,
-          [rawSerial, params.mac || null, params.fabricante || null, params.modelo || null, 'SGP não devolveu a senha PPPoE do contrato'],
+          `INSERT INTO ztp_logs (serial, mac, fabricante, modelo, cliente_nome, contrato_id, pppoe_login, status, detalhes)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'PENDENTE_SGP', $8)`,
+          [
+            rawSerial,
+            params.mac || null,
+            params.fabricante || null,
+            params.modelo || null,
+            clienteNome,
+            contratoId ? String(contratoId) : null,
+            login,
+            'SGP não devolveu a senha PPPoE do contrato (o GenieACS tenta de novo no próximo boot/inform)',
+          ],
         )
         .catch(() => undefined);
       return { autorizado: false, motivo: 'Senha PPPoE indisponível no SGP; tente de novo em instantes', serial: rawSerial, mac: params.mac };
     }
 
+    // Sem senha no SGP: aleatória. Ninguém fica sabendo dela de propósito — o técnico
+    // define a senha do cliente pelo painel na instalação (regra da NetGo).
     if (!wifiSenha) {
       wifiSenha = senhaWifiAleatoria();
     }

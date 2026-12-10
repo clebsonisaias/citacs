@@ -10,7 +10,7 @@ import {
 import { diagnosticar } from '../genieacs/diagnostico';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { SgpService } from '../sgp/sgp.service';
-import { filtrar, motivoFalhaIa, paraIa } from './copilot-util';
+import { filtrar, motivoFalhaIa, paraIa, wifiSemIdentificacao } from './copilot-util';
 
 /** Ferramentas do chat. Só leitura: a IA não tem como reiniciar, resetar nem mudar Wi-Fi. */
 const FERRAMENTAS: OpenAI.ChatCompletionTool[] = [
@@ -141,7 +141,7 @@ Analise a telemetria desta ONT e emita um laudo técnico conciso em português d
 - Último Inform: ${cpe.lastInform}
 - Potência Óptica Rx: ${cpe.optical?.rxDbm ?? 'N/D'} dBm
 - Potência Óptica Tx: ${cpe.optical?.txDbm ?? 'N/D'} dBm
-- Wi-Fi Configurado: ${JSON.stringify(cpe.wifi)}
+- Wi-Fi Configurado: ${JSON.stringify(wifiSemIdentificacao(cpe.wifi))}
 - Diagnóstico por camadas (regras locais, já com evidência):
 ${detalhe || 'Nenhuma anomalia nos dados do ACS.'}
 

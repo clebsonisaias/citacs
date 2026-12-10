@@ -59,3 +59,12 @@ export function motivoFalhaIa(mensagem: string): string {
   if (/429|rate limit/i.test(mensagem)) return 'a OpenAI limitou as chamadas, tente de novo em um minuto';
   return 'a IA não respondeu';
 }
+
+/** Wi-Fi para a IA sem SSID, senha nem MAC (LGPD: a OpenAI não recebe identificação da rede). */
+export function wifiSemIdentificacao(wifi: unknown): unknown {
+  if (!Array.isArray(wifi)) return wifi ?? null;
+  return wifi.map((r) => {
+    if (!r || typeof r !== 'object') return r;
+    return Object.fromEntries(Object.entries(r as Record<string, unknown>).filter(([k]) => !/ssid|senha|pass|key|psk|mac|bssid/i.test(k)));
+  });
+}

@@ -15,7 +15,7 @@ psql "$DATABASE_URL_ADMIN" -f docs/migrations/002-usuario-app-dml.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/005-auditoria-somente-insercao.sql
 ```
 
-Ordem: **001, 002, as 003/004 dos outros PRs de segurança, depois 005**. A 005 vem por último e só depois que a API com o PR de senhas subir uma vez (ela limpa senhas antigas da auditoria na subida, o que a 005 passa a impedir). As duas são idempotentes (dá para rodar de novo).
+Ordem: **001, 002, as 003/004 dos outros PRs de segurança, depois 005**. A 005 vem por último e só depois que a API com o PR de senhas subir uma vez (ela limpa senhas antigas da auditoria na subida, o que a 005 passa a impedir). Todas são idempotentes (dá para rodar de novo).
 
 ## Arquivos
 
@@ -36,7 +36,7 @@ Ordem: **001, 002, as 003/004 dos outros PRs de segurança, depois 005**. A 005 
 ## Depois de aplicar a 005
 
 1. Conectado como `citacs_app`, `DELETE FROM auditoria WHERE false;` tem que dar
-   *permission denied*, e `SELECT citacs_expurgar_auditoria(0);` tem que funcionar
-   (e não apaga nada com menos de 30 dias).
-2. No painel, `POST /api/lgpd/retencao` (admin) tem que responder com os números.
-3. A API funciona com ou sem a 005: sem ela, usa o SQL direto (comportamento antigo).
+   *permission denied*, e `SELECT has_function_privilege('citacs_expurgar_auditoria(int)', 'EXECUTE');`
+   tem que dar `t`. **Não** rode as funções `citacs_expurgar_*` para testar: elas apagam de verdade
+   tudo o que for mais velho que o prazo (mínimo 30 dias).
+2. A API funciona com ou sem a 005: sem ela, usa o SQL direto (comportamento antigo).

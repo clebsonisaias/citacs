@@ -1,6 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { diasRetencao, loginTitular, resumoLogin, viaFuncao } from '../src/modules/lgpd/lgpd-util.ts';
+import { diasRetencao, loginTitular, regexLogin, resumoLogin, viaFuncao } from '../src/modules/lgpd/lgpd-util.ts';
+import { wifiSemIdentificacao } from '../src/modules/ai/copilot-util.ts';
 import { senhaWifiAleatoria } from '../src/modules/ztp/ztp-util.ts';
 
 test('retenção: padrão 180, limites 30 e 3650', () => {
@@ -45,4 +46,19 @@ test('senha de Wi-Fi do ZTP: aleatória, 12 caracteres, sem padrão previsível'
   assert.notEqual(a, b);
   assert.match(a, /^[a-km-zA-HJ-NP-Z2-9]{12}$/);
   assert.ok(!a.startsWith('maxxi'));
+});
+
+test('regex do login: palavra inteira, minúsculas, escapa curingas', () => {
+  const r = new RegExp(regexLogin('Joao.Silva'));
+  assert.ok(r.test('joao.silva'));
+  assert.ok(r.test('cliente joao.silva nao achado'));
+  assert.ok(!r.test('joao.silva2'));
+  assert.ok(!r.test('joaoxsilva'), 'o ponto não vale como curinga');
+  assert.ok(new RegExp(regexLogin('ana+1')).test('ana+1'));
+});
+
+test('Wi-Fi para a IA sai sem SSID, senha nem MAC', () => {
+  const r = wifiSemIdentificacao([{ band: '2.4GHz', ssid: 'Casa', password: 'x', channel: 6, bssid: 'aa', enabled: true }]);
+  assert.deepEqual(r, [{ band: '2.4GHz', channel: 6, enabled: true }]);
+  assert.equal(wifiSemIdentificacao(undefined), null);
 });

@@ -105,7 +105,10 @@ a exposição continua.
 
 Até este PR, quando o SGP não informava a senha do Wi-Fi, o ZTP usava os 8 últimos
 dígitos do telefone do cliente ou `maxxi` + número do contrato (e PPPoE `123` se o SGP
-falhasse). Agora é aleatória e, sem a senha PPPoE do SGP, o ZTP não provisiona.
+falhasse). Agora é aleatória e ninguém a conhece (não é guardada nem mostrada): o técnico
+define a senha do cliente pelo painel na instalação, como já é a regra da NetGo.
+Sem a senha PPPoE do SGP, o ZTP não provisiona e grava `PENDENTE_SGP` com o login
+do cliente; confirme na Extension do GenieACS que ela tenta de novo no próximo boot/inform.
 Confira os clientes provisionados pelo ZTP desde 17/11 (`ztp_logs` com status
 `SUCESSO`) e troque a senha do Wi-Fi de quem ainda estiver com a senha automática.
 

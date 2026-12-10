@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Get, HttpCode, Post, Query, Req } from '@nestjs/common';
+import { BadRequestException, Body, Controller, HttpCode, Post, Req } from '@nestjs/common';
 import { Admin } from '../auth/auth.guard';
 import { AuditoriaService } from '../auth/auditoria.service';
 import { ipReal } from '../auth/auditoria-util';
@@ -23,10 +23,11 @@ export class LgpdController {
     void this.auditoria.registrar(req.usuario, acao, null, 'ok', { titular: resumoLogin(login), ...extra }, ip);
   }
 
-  /** GET /api/lgpd/assinante?login=<pppoe> — o que o CITacs guarda desse cliente. */
-  @Get('assinante')
-  async consultar(@Query('login') bruto: unknown, @Req() req: any) {
-    const login = loginTitular(bruto);
+  /** POST /api/lgpd/assinante { login } — o que o CITacs guarda desse cliente (POST para o login não ir para log de proxy). */
+  @Post('assinante')
+  @HttpCode(200)
+  async consultar(@Body() body: { login?: unknown }, @Req() req: any) {
+    const login = loginTitular(body?.login);
     if (!login) throw new BadRequestException('Informe o login PPPoE completo do titular');
     const r = await this.lgpd.consultarAssinante(login);
     this.registrar(req, 'lgpd consulta do titular', login, { ztp: r.ztp.length, auditoria: r.auditoria.length });
@@ -43,7 +44,9 @@ export class LgpdController {
     this.registrar(req, 'lgpd exclusão do titular', login, r);
     return {
       ...r,
-      aviso: 'Registros do CITacs anonimizados. Faça também a exclusão no SGP e no GenieACS, se o pedido abranger esses sistemas.',
+      aviso: r.encontrado
+        ? 'Registros do CITacs anonimizados. Faça também a exclusão no SGP e no GenieACS, se o pedido abranger esses sistemas.'
+        : 'Nada foi encontrado com esse login no CITacs. Confira o login; o SGP e o GenieACS ainda precisam ser verificados.',
     };
   }
 
