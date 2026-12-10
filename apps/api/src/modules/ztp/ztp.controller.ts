@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpException, HttpStatus, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Get, HttpException, HttpStatus, Post, Query, Req, UnauthorizedException, UseGuards } from '@nestjs/common';
 import { ZtpService } from './ztp.service';
 import { Admin, Publico } from '../auth/auth.guard';
 import { IntegracaoGuard } from '../integracao/integracao.guard';
@@ -32,6 +32,13 @@ export class ZtpController {
     @Req() req?: any,
   ): Promise<ZtpProvisionInfo> {
     const ip = ipReal(req?.headers?.['x-forwarded-for'], req?.socket?.remoteAddress);
+    // F1 (revisão do PR #20): só a chave do sistema `genieacs` destrava este endpoint.
+    // O guard valida qualquer chave de integração; sem esta checagem, a chave do
+    // AtendeHub (ou outra futura) também devolveria as credenciais PPPoE/Wi-Fi.
+    if (req?.sistemaIntegracao !== 'genieacs') {
+      await this.ztpService.registrarTentativaNegada(serial || '', ip || '', 'sistema de integração não autorizado para provision-info');
+      throw new UnauthorizedException('Sistema de integração não autorizado para provisionamento');
+    }
     if (ip && !this.limiteIp.permitir(ip)) {
       await this.ztpService.registrarTentativaNegada(serial || '', ip, 'limite por IP excedido (30/min)');
       throw new HttpException('Muitas consultas de provisionamento; tente em instantes', HttpStatus.TOO_MANY_REQUESTS);
