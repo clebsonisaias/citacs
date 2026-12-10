@@ -35,18 +35,24 @@ export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
   private pronto?: Promise<void>;
 
   private db() {
-    return (this.pronto ??= this.pool.query(SCHEMA).then(
-      () => undefined,
-      (e) => {
-        this.pronto = undefined;
-        // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
-        if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
-          this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
-          return undefined;
-        }
+    return (this.pronto ??= this.pool
+      .query(SCHEMA)
+      .then(
+        () => undefined,
+        (e) => {
+          // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
+          if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
+            this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
+            return undefined;
+          }
+          throw e;
+        },
+      )
+      .then(() => this.limparSenhasAntigas())
+      .catch((e) => {
+        this.pronto = undefined; // banco fora: tenta de novo na próxima chamada
         throw e;
-      },
-    ));
+      }));
   }
 
   /**
@@ -54,16 +60,15 @@ export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
    * requisição (`atual`/`nova`) em texto puro. Na subida, apaga esse corpo dos
    * registros antigos. Idempotente: depois da primeira vez não acha mais nada.
    */
+  private async limparSenhasAntigas() {
+    const { rowCount } = await this.pool.query(
+      `UPDATE auditoria SET detalhe = detalhe - 'corpo' WHERE acao = 'senha trocada' AND jsonb_typeof(detalhe) = 'object' AND detalhe ? 'corpo'`,
+    );
+    if (rowCount) this.logger.warn(`Auditoria: ${rowCount} registro(s) de troca de senha tinham a senha em texto puro e foram limpos.`);
+  }
+
   async onModuleInit() {
-    try {
-      await this.db();
-      const { rowCount } = await this.pool.query(
-        `UPDATE auditoria SET detalhe = detalhe - 'corpo' WHERE acao = 'senha trocada' AND jsonb_typeof(detalhe) = 'object' AND detalhe ? 'corpo'`,
-      );
-      if (rowCount) this.logger.warn(`Auditoria: ${rowCount} registro(s) de troca de senha tinham a senha em texto puro e foram limpos.`);
-    } catch (e) {
-      this.logger.error(`Limpeza de senhas na auditoria falhou: ${(e as Error).message}`);
-    }
+    await this.db().catch((e) => this.logger.error(`Limpeza de senhas na auditoria falhou, tenta de novo na próxima chamada: ${(e as Error).message}`));
   }
 
   /** Grava sem nunca derrubar a requisição: se o banco falhar, fica no log da API. */

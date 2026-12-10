@@ -142,7 +142,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
    */
   private async manutencaoSenhas() {
     const coluna = await this.pool.query(
-      `SELECT 1 FROM information_schema.columns WHERE table_name = 'usuarios' AND column_name = 'senha_temporaria_usada_em'`,
+      `SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'usuarios' AND column_name = 'senha_temporaria_usada_em'`,
     );
     if (!coluna.rowCount) {
       throw new Error('Falta a coluna usuarios.senha_temporaria_usada_em: rode docs/migrations/003-senha-temporaria-uso-unico.sql');
@@ -218,8 +218,9 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     if (!u || !ok) {
       this.logger.warn(`Login recusado: ${login}`);
       // Atraso progressivo: cada erro demora mais, sem travar a conta de vez; e nunca menos que o piso.
-      const atraso = Math.max(this.atrasoProgressivo(falhasLogin), FALHA_TEMPO_MIN_MS - (Date.now() - inicio));
-      if (atraso) await new Promise((r) => setTimeout(r, atraso));
+      // O total (hash + espera) é fixo a partir do início, então o custo do hash não aparece em nenhuma tentativa.
+      const atraso = Math.max(this.atrasoProgressivo(falhasLogin), FALHA_TEMPO_MIN_MS) - (Date.now() - inicio);
+      if (atraso > 0) await new Promise((r) => setTimeout(r, atraso));
       throw new UnauthorizedException('Usuário ou senha inválidos');
     }
     if (ip) await this.devolverTentativa(`ip:${ip}`);
@@ -423,6 +424,7 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
     // A tentativa antiga do login não deve travar quem vai entrar com a temporária nova.
     const alvo = await this.pool.query(`SELECT login FROM usuarios WHERE id = $1`, [alvoId]);
     if (alvo.rows[0]) await this.limparFalhas(`login:${alvo.rows[0].login}`);
+    await this.limparFalhas(`senha:${alvoId}`);
     return { senhaTemporaria: senha, validaMinutos: TEMPORARIA_MINUTOS };
   }
 

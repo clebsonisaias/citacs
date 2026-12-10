@@ -48,7 +48,8 @@ function destinoSeguro(de: string | null) {
   // Resolve como o navegador resolveria ("/\\x", "/\t/x" etc. viram outro site) e só aceita a mesma origem.
   try {
     const url = new URL(de, window.location.origin);
-    return url.origin === window.location.origin ? url.pathname + url.search + url.hash : "/";
+    // Navega para o href absoluto já conferido: devolver só o pathname reabre a brecha ("/.//x" vira "//x").
+    return url.origin === window.location.origin ? url.href : "/";
   } catch {
     return "/";
   }
