@@ -26,6 +26,7 @@ test('resumo do login não guarda o login', () => {
   const r = resumoLogin('joao.silva');
   assert.match(r, /^sha256:[0-9a-f]{16}$/);
   assert.ok(!r.includes('joao'));
+  assert.equal(resumoLogin(' Joao.Silva '), r, 'mesmo resumo que a função do banco (minúsculas)');
 });
 
 test('viaFuncao: usa a função; sem ela (42883) cai no SQL direto; outro erro sobe', async () => {

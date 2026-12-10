@@ -1,5 +1,6 @@
 -- 005 — Trilha de auditoria só de inserção para a API (menor privilégio) e LGPD
--- Banco: citacs (PostgreSQL 16). Rodar com o usuário ADMINISTRADOR do banco (dono das tabelas),
+-- Banco: citacs (PostgreSQL 16). Rodar com o usuário ADMINISTRADOR do banco (superusuário ou dono
+-- atual das tabelas; senão o ALTER OWNER falha e a transação inteira volta, sem aplicar nada),
 -- DEPOIS da 002 (usuário citacs_app) e das 003/004 dos outros PRs. Idempotente.
 --
 -- Por quê: com a 002, o usuário da API (citacs_app) ainda podia UPDATE/DELETE na
@@ -28,13 +29,29 @@ CREATE TABLE IF NOT EXISTS ztp_logs (
 CREATE INDEX IF NOT EXISTS idx_ztp_logs_serial ON ztp_logs(serial);
 CREATE INDEX IF NOT EXISTS idx_ztp_logs_criado_em ON ztp_logs(criado_em DESC);
 CREATE INDEX IF NOT EXISTS idx_ztp_logs_pppoe ON ztp_logs(pppoe_login);
+CREATE TABLE IF NOT EXISTS auditoria (
+  id bigserial PRIMARY KEY,
+  quando timestamptz NOT NULL DEFAULT now(),
+  usuario_id int,
+  login text NOT NULL,
+  ip text,
+  acao text NOT NULL,
+  alvo text,
+  resultado text NOT NULL,
+  detalhe jsonb,
+  conta_no_freio boolean NOT NULL DEFAULT false
+);
+-- Tabelas criadas pela própria API em runtime têm a API como dona, e o REVOKE não vale
+-- para o dono. Passa as duas ao administrador ANTES dos GRANT/REVOKE abaixo.
+ALTER TABLE public.ztp_logs OWNER TO CURRENT_USER;
+ALTER TABLE public.auditoria OWNER TO CURRENT_USER;
 
 -- 1) Expurgo de retenção (mínimo 30 dias).
 CREATE OR REPLACE FUNCTION citacs_expurgar_auditoria(dias int) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n bigint;
 BEGIN
-  DELETE FROM auditoria WHERE quando < now() - make_interval(days => GREATEST(dias, 30));
+  DELETE FROM public.auditoria WHERE quando < now() - make_interval(days => GREATEST(dias, 30));
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
@@ -43,7 +60,7 @@ CREATE OR REPLACE FUNCTION citacs_expurgar_ztp(dias int) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n bigint;
 BEGIN
-  DELETE FROM ztp_logs WHERE criado_em < now() - make_interval(days => GREATEST(dias, 30));
+  DELETE FROM public.ztp_logs WHERE criado_em < now() - make_interval(days => GREATEST(dias, 30));
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
@@ -54,7 +71,7 @@ CREATE OR REPLACE FUNCTION citacs_anonimizar_usuario_auditoria(usuario_alvo int)
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n bigint;
 BEGIN
-  UPDATE auditoria SET login = 'titular excluído', ip = NULL, detalhe = NULL WHERE usuario_id = usuario_alvo;
+  UPDATE public.auditoria SET login = 'titular excluído', ip = NULL, detalhe = NULL WHERE usuario_id = usuario_alvo;
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
@@ -72,30 +89,31 @@ $$;
 
 CREATE OR REPLACE FUNCTION citacs_anonimizar_assinante_auditoria(login_pppoe text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
-DECLARE n bigint;
+DECLARE
+  ids bigint[];
+  n bigint;
 BEGIN
   IF login_pppoe IS NULL OR length(trim(login_pppoe)) < 3 OR length(trim(login_pppoe)) > 64 THEN
     RAISE EXCEPTION 'login inválido';
   END IF;
-  CREATE TEMP TABLE IF NOT EXISTS _lgpd_ids (id bigint) ON COMMIT DROP;
-  TRUNCATE _lgpd_ids;
-  INSERT INTO _lgpd_ids
-    SELECT a.id FROM auditoria a
-     WHERE a.detalhe IS NOT NULL
-       AND EXISTS (SELECT 1 FROM jsonb_path_query(a.detalhe, 'strict $.**') v
-                    WHERE jsonb_typeof(v) = 'string' AND citacs_login_no_texto(v #>> '{}', trim(login_pppoe)));
-  SELECT count(*) INTO n FROM _lgpd_ids;
+  -- Sem tabela temporária: um objeto em pg_temp criado por quem chama rodaria como o dono.
+  SELECT array_agg(a.id) INTO ids FROM public.auditoria a
+   WHERE a.detalhe IS NOT NULL
+     AND EXISTS (SELECT 1 FROM jsonb_path_query(a.detalhe, 'strict $.**') v
+                  WHERE jsonb_typeof(v) = 'string' AND public.citacs_login_no_texto(v #>> '{}', trim(login_pppoe)));
+  n := coalesce(cardinality(ids), 0);
   IF n > 500 THEN
     RAISE EXCEPTION 'o pedido pegaria % registros da auditoria; confira o login', n;
   END IF;
-  UPDATE auditoria SET detalhe = '{"anonimizado":"LGPD"}'::jsonb WHERE id IN (SELECT id FROM _lgpd_ids);
-  INSERT INTO auditoria (login, acao, resultado, detalhe)
+  UPDATE public.auditoria SET detalhe = '{"anonimizado":"LGPD"}'::jsonb WHERE id = ANY(ids);
+  INSERT INTO public.auditoria (login, acao, resultado, detalhe)
   VALUES ('banco', 'lgpd anonimização da auditoria', 'ok',
           jsonb_build_object('linhas', n, 'titular', 'sha256:' || left(encode(sha256(convert_to(lower(trim(login_pppoe)), 'UTF8')), 'hex'), 16)));
   RETURN n;
 END $$;
 
--- ztp_logs: as linhas do login e todas as do(s) mesmo(s) serial(is) (também PENDENTE/NEGADO).
+-- ztp_logs: as linhas do login e as sem login (PENDENTE/NEGADO) do(s) mesmo(s) serial(is).
+-- Linhas de outro cliente no mesmo serial (ONT reaproveitada) ficam intactas.
 CREATE OR REPLACE FUNCTION citacs_anonimizar_assinante_ztp(login_pppoe text) RETURNS bigint
 LANGUAGE plpgsql SECURITY DEFINER SET search_path = public, pg_temp AS $$
 DECLARE n bigint;
@@ -103,10 +121,11 @@ BEGIN
   IF login_pppoe IS NULL OR length(trim(login_pppoe)) < 3 OR length(trim(login_pppoe)) > 64 THEN
     RAISE EXCEPTION 'login inválido';
   END IF;
-  UPDATE ztp_logs SET serial = 'anonimizado', cliente_nome = 'titular excluído', contrato_id = NULL,
+  UPDATE public.ztp_logs SET serial = 'anonimizado', cliente_nome = 'titular excluído', contrato_id = NULL,
          pppoe_login = NULL, wifi_ssid = NULL, mac = NULL, detalhes = NULL
    WHERE lower(pppoe_login) = lower(trim(login_pppoe))
-      OR serial IN (SELECT serial FROM ztp_logs WHERE lower(pppoe_login) = lower(trim(login_pppoe)));
+      OR (pppoe_login IS NULL
+          AND serial IN (SELECT z.serial FROM public.ztp_logs z WHERE lower(z.pppoe_login) = lower(trim(login_pppoe))));
   GET DIAGNOSTICS n = ROW_COUNT;
   RETURN n;
 END $$;
@@ -123,13 +142,10 @@ GRANT EXECUTE ON FUNCTION citacs_expurgar_auditoria(int), citacs_expurgar_ztp(in
 GRANT SELECT, INSERT ON auditoria, ztp_logs TO citacs_app;
 REVOKE UPDATE, DELETE, TRUNCATE ON auditoria, ztp_logs FROM citacs_app;
 GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO citacs_app;
--- Se a ztp_logs foi criada pela própria API (dona da tabela), o REVOKE não vale para o dono:
-ALTER TABLE ztp_logs OWNER TO CURRENT_USER;
-
 COMMIT;
 
 -- 5) Conferência (conectado como citacs_app) — tem que NEGAR:
---    DELETE FROM auditoria WHERE false;                -- permission denied
+--    DELETE FROM public.auditoria WHERE false;                -- permission denied
 --    UPDATE ztp_logs SET status = status WHERE false;  -- permission denied
 --    E a permissão nas funções (NÃO rode citacs_expurgar_* para testar: elas apagam de verdade):
 --    SELECT has_function_privilege('citacs_expurgar_auditoria(int)', 'EXECUTE');  -- t

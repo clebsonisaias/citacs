@@ -19,7 +19,7 @@ export function loginTitular(valor: unknown): string | null {
 
 /** O registro do pedido não guarda o login de novo: só um resumo para conferência. */
 export function resumoLogin(login: string): string {
-  return 'sha256:' + createHash('sha256').update(login).digest('hex').slice(0, 16);
+  return 'sha256:' + createHash('sha256').update(login.trim().toLowerCase()).digest('hex').slice(0, 16);
 }
 
 /** Erro do Postgres "função não existe" (migração 005 ainda não aplicada). */

@@ -81,7 +81,7 @@ export class LgpdService implements OnModuleInit, OnModuleDestroy {
                 contrato_id AS "contratoId", pppoe_login AS "pppoeLogin", vlan, wifi_ssid AS "wifiSsid", status, detalhes
            FROM ztp_logs
           WHERE lower(pppoe_login) = lower($1)
-             OR serial IN (SELECT serial FROM ztp_logs WHERE lower(pppoe_login) = lower($1))
+             OR (pppoe_login IS NULL AND serial IN (SELECT serial FROM ztp_logs WHERE lower(pppoe_login) = lower($1)))
           ORDER BY criado_em DESC LIMIT 500`,
         [login],
       )
@@ -106,20 +106,7 @@ export class LgpdService implements OnModuleInit, OnModuleDestroy {
 
   /** Anonimiza os registros do CITacs ligados ao login PPPoE (pedido de exclusão, art. 18, VI). */
   async anonimizarAssinante(login: string) {
-    const ztp = await viaFuncao(this.pool, 'citacs_anonimizar_assinante_ztp', [login], async () =>
-      (
-        await this.pool.query(
-          `UPDATE ztp_logs SET serial = 'anonimizado', cliente_nome = 'titular excluído', contrato_id = NULL, pppoe_login = NULL,
-                  wifi_ssid = NULL, mac = NULL, detalhes = NULL
-            WHERE lower(pppoe_login) = lower($1)
-               OR serial IN (SELECT serial FROM ztp_logs WHERE lower(pppoe_login) = lower($1))`,
-          [login],
-        )
-      ).rowCount ?? 0,
-    ).catch((e) => {
-      if (semTabela(e)) return 0;
-      throw e;
-    });
+    // Auditoria primeiro: se ela recusar (pedido amplo demais), nada foi mexido.
     const auditoria = await viaFuncao(this.pool, 'citacs_anonimizar_assinante_auditoria', [login], async () => {
       const regex = regexLogin(login);
       const { rows } = await this.pool.query(`SELECT count(*)::int AS n FROM auditoria WHERE ${AUDITORIA_DO_LOGIN}`, [regex]);
@@ -130,6 +117,20 @@ export class LgpdService implements OnModuleInit, OnModuleDestroy {
     }).catch((e) => {
       // A função do banco recusa com RAISE (P0001) quando passaria do limite.
       if ((e as { code?: string })?.code === 'P0001') throw new BadRequestException((e as Error).message);
+      throw e;
+    });
+    const ztp = await viaFuncao(this.pool, 'citacs_anonimizar_assinante_ztp', [login], async () =>
+      (
+        await this.pool.query(
+          `UPDATE ztp_logs SET serial = 'anonimizado', cliente_nome = 'titular excluído', contrato_id = NULL, pppoe_login = NULL,
+                  wifi_ssid = NULL, mac = NULL, detalhes = NULL
+            WHERE lower(pppoe_login) = lower($1)
+               OR (pppoe_login IS NULL AND serial IN (SELECT serial FROM ztp_logs WHERE lower(pppoe_login) = lower($1)))`,
+          [login],
+        )
+      ).rowCount ?? 0,
+    ).catch((e) => {
+      if (semTabela(e)) return 0;
       throw e;
     });
     return { auditoria, ztp, encontrado: auditoria + ztp > 0 };

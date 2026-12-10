@@ -44,7 +44,7 @@ Prazo de resposta: até 15 dias (art. 19, II). Registrar cada pedido.
 ```bash
 # Acesso/confirmação: o que o CITacs guarda desse cliente (POST para o login não ir para log de proxy)
 POST /api/lgpd/assinante           {"login": "<pppoe>"}
-# Exclusão: anonimiza o ztp_logs do login (e de todos os registros do mesmo serial)
+# Exclusão: anonimiza o ztp_logs do login (e os registros sem login do mesmo serial)
 # e as linhas de auditoria em que o login aparece num valor de texto
 POST /api/lgpd/assinante/excluir   {"login": "<pppoe>"}
 ```
