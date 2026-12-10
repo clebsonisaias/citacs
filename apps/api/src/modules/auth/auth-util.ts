@@ -43,6 +43,38 @@ export function podeEscrever(perfil: Perfil) {
 }
 
 /**
+ * Senhas mais usadas (B6, OWASP): trocar para uma delas é recusado.
+ * Lista curta das mais comuns + variações locais; não é exaustiva, é um piso.
+ */
+const SENHAS_COMUNS = new Set([
+  '123456', '123456789', '12345678', '12345', '1234567', '1234567890', '123123', '111111',
+  '1234', '000000', '12345678910', 'abc123', '123321', 'password', 'password1', 'senha',
+  'senha123', 'senha1234', 'senha12345', '123senha', 'qwerty', 'qwerty123', 'qwertyuiop',
+  '1q2w3e4r', '1qaz2wsx', 'qazwsx', 'asdfgh', 'zxcvbn', '123qwe', 'qwe123', '1234abcd',
+  '123456a', 'a123456', 'a123456789', 'abcdef', 'abcdefg', 'admin', 'admin123', 'letmein',
+  'welcome', 'monkey', 'dragon', 'master', 'sunshine', 'princess', 'football', 'iloveyou',
+  'trustno1', '123654', '654321', '159753', '159357', '102030', '112233', '121212', '777777',
+  '555555', '999999', '888888', '666666', '444444', '333333', '222222', '00000000', '123456789a',
+  '696969', '12121212', '101010', '202020', '303030', '121314', '123123123', '987654', '567890',
+  '012345', '0123456789', '11223344', 'aaaaaa', '10203040', '010203', '987654321', '1234567891',
+  'mudarsenha', 'trocarsenha', 'citacs', 'maxxi', 'netgo', 'citmax', 'brasil', 'brasil123',
+  'flamengo', 'corinthians', 'palmeiras', 'saopaulo', 'deus', 'jesus', 'deus123',
+]);
+
+/**
+ * Devolve o motivo da recusa, ou null se a senha passa. Usado na troca e na
+ * criação com senha escolhida. Não substitui o mínimo de 12 caracteres.
+ */
+export function senhaFraca(senha: string, login?: string): string | null {
+  const s = senha.toLowerCase();
+  if (SENHAS_COMUNS.has(s)) return 'Essa senha está entre as mais usadas. Escolha outra, mais difícil de adivinhar.';
+  if (login && s.includes(login.toLowerCase())) return 'A senha não pode conter o seu login.';
+  if (/^(.)\1+$/.test(senha)) return 'A senha não pode ser um único caractere repetido.';
+  if (/^(123456789|987654321|0123456789|abcdefgh|qwertyuiop)$/.test(s)) return 'Essa senha é uma sequência óbvia. Escolha outra.';
+  return null;
+}
+
+/**
  * Trava um login depois de `max` senhas erradas dentro da janela.
  * ponytail: memória do processo (a API roda em 1 instância); vai para o Redis se escalar.
  */

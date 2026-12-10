@@ -13,6 +13,6 @@ export function middleware(request: NextRequest) {
 }
 
 export const config = {
-  // Tudo menos /login, a API (que se protege sozinha) e arquivos estáticos.
-  matcher: ["/((?!login|api|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|ico|jpg|webp)$).*)"],
+  // Tudo menos /login, /privacidade, a API (que se protege sozinha) e arquivos estáticos.
+  matcher: ["/((?!login|privacidade|api|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|ico|jpg|webp)$).*)"],
 };

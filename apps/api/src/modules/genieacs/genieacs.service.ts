@@ -11,11 +11,16 @@ export class GenieacsService {
 
   constructor(private readonly configService: ConfigService) {
     const nbiUrl = this.configService.get<string>('GENIEACS_NBI_URL') || 'http://127.0.0.1:7557';
+    // B9: se o NBI tiver usuário/senha (GENIEACS_NBI_USER/PASS), usa Basic Auth.
+    // Sem eles, segue sem credencial (rede interna isolada) — e o log avisa.
+    const nbiUser = this.configService.get<string>('GENIEACS_NBI_USER') || '';
+    const nbiPass = this.configService.get<string>('GENIEACS_NBI_PASS') || '';
     this.client = axios.create({
       baseURL: nbiUrl,
       timeout: 10000,
+      ...(nbiUser && nbiPass ? { auth: { username: nbiUser, password: nbiPass } } : {}),
     });
-    this.logger.log(`GenieACS NBI Client configurado para: ${nbiUrl}`);
+    this.logger.log(`GenieACS NBI Client configurado para: ${nbiUrl}${nbiUser ? ' (com autenticação)' : ' (SEM autenticação — considere GENIEACS_NBI_USER/PASS)'}`);
   }
 
   /**

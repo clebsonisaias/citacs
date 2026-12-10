@@ -73,16 +73,17 @@ export class AiService {
   public isTenantAllowedForOpenAi(tenantId?: string, cpe?: CpeDevice): boolean {
     if (!this.openai) return false;
 
-    // Se especificado tenantId direto
+    // Se especificado tenantId direto: igualdade exata (B7). O includes() antigo
+    // autorizava qualquer tenant que contivesse o nome do permitido.
     if (tenantId) {
       const t = tenantId.toLowerCase().trim();
-      return this.allowedOpenAiTenants.some((allowed) => t.includes(allowed));
+      return this.allowedOpenAiTenants.some((allowed) => t === allowed);
     }
 
     // Se o CPE tem tenantId explícito
     if (cpe?.tenantId) {
       const t = cpe.tenantId.toLowerCase().trim();
-      return this.allowedOpenAiTenants.some((allowed) => t.includes(allowed));
+      return this.allowedOpenAiTenants.some((allowed) => t === allowed);
     }
 
     // Se o CPE possui indicação de provedor no PPPoE ou subscriber

@@ -29,7 +29,7 @@ export function decidirFreio(c: Contagem): string | null {
   return null;
 }
 
-const SEGREDO = /senha|password|pass|secret|token|key/i;
+const SEGREDO = /senha|password|pass|secret|token|key|atual|nova|confirmacao|confirmar|psk|wpa/i;
 
 /** Copia o objeto trocando qualquer campo de senha por "***" (nunca vai senha para o registro). */
 export function semSegredos(valor: unknown): unknown {

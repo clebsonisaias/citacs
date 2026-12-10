@@ -90,6 +90,8 @@ export class CpeController {
     return this.cpeService.otimizarCanalWifi(id, body.band);
   }
 
+  @Escrita()
+  @Auditar('refresh', { freio: true })
   @Post(':id/refresh')
   async refresh(@Param('id') id: string) {
     return this.cpeService.refresh(id);

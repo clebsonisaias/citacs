@@ -39,6 +39,11 @@ export class AuditoriaService implements OnModuleDestroy {
       () => undefined,
       (e) => {
         this.pronto = undefined;
+        // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
+        if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
+          this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
+          return undefined;
+        }
         throw e;
       },
     ));
@@ -81,6 +86,14 @@ export class AuditoriaService implements OnModuleDestroy {
     return rows;
   }
 
+  /** Expurgo de registros antigos (B8): mantém só os últimos `dias` (padrão 180). */
+  async expurgarAntigos(dias = 180): Promise<number> {
+    await this.db();
+    const { rowCount } = await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias]);
+    this.logger.log(`Expurgo auditoria: ${rowCount} registro(s) com mais de ${dias} dias removidos.`);
+    return rowCount ?? 0;
+  }
+
   onModuleDestroy() {
     return this.pool.end();
   }
@@ -102,7 +115,10 @@ export class AuditoriaInterceptor implements NestInterceptor {
     const quem: Quem = req.usuario;
     const alvo: string | null = req.params?.id ?? null;
     const ip = ipReal(req.headers['x-forwarded-for'], req.socket?.remoteAddress);
-    const detalhe = { corpo: req.body && Object.keys(req.body).length ? req.body : undefined };
+    // C2: em rota de senha, o corpo NUNCA vai para o log — nem redigido.
+    // (O campo se chama `atual`/`nova`, não `senha`, e já vazou senha em texto puro.)
+    const ehRotaDeSenha = meta.acao === 'senha trocada';
+    const detalhe = ehRotaDeSenha ? {} : { corpo: req.body && Object.keys(req.body).length ? req.body : undefined };
 
     if (meta.freio) {
       const motivo = decidirFreio(await this.auditoria.contagem(quem.id, alvo));

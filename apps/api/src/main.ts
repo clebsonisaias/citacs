@@ -7,8 +7,10 @@ async function bootstrap() {
   const logger = new Logger('Bootstrap');
   const app = await NestFactory.create(AppModule);
 
+  // CORS restrito (M1): só a origem do web, nunca '*', porque credenciais
+  // (cookie de sessão) não podem andar junto com origem aberta.
   app.enableCors({
-    origin: '*',
+    origin: process.env.WEB_ORIGIN ?? 'https://acs.citmax.com.br',
     methods: 'GET,HEAD,PUT,PATCH,POST,DELETE,OPTIONS',
     credentials: true,
   });
@@ -19,20 +21,23 @@ async function bootstrap() {
   app.enableShutdownHooks();
   app.useGlobalPipes(new ValidationPipe({ transform: true, whitelist: true }));
 
-  // Documentação Swagger
-  const config = new DocumentBuilder()
-    .setTitle('CITacs API')
-    .setDescription('Backend para Gerenciamento TR-069 GenieACS com Inteligência Artificial')
-    .setVersion('1.0.0')
-    .addBearerAuth()
-    .build();
-  const document = SwaggerModule.createDocument(app, config);
-  SwaggerModule.setup('docs', app, document);
-
+  // Documentação Swagger (A3): só fora de produção. Em produção a rota
+  // /api/docs ficaria pública via proxy, expondo rotas, DTOs e esquemas.
   const port = process.env.PORT || 4000;
+  if (process.env.NODE_ENV !== 'production') {
+    const config = new DocumentBuilder()
+      .setTitle('CITacs API')
+      .setDescription('Backend para Gerenciamento TR-069 GenieACS com Inteligência Artificial')
+      .setVersion('1.0.0')
+      .addBearerAuth()
+      .build();
+    const document = SwaggerModule.createDocument(app, config);
+    SwaggerModule.setup('docs', app, document);
+    logger.log(`📚 Swagger Docs disponível em: http://localhost:${port}/docs`);
+  }
+
   await app.listen(port);
   logger.log(`🚀 CITacs API rodando na porta: ${port}`);
-  logger.log(`📚 Swagger Docs disponível em: http://localhost:${port}/docs`);
 }
 
 bootstrap();

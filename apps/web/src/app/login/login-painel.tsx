@@ -276,6 +276,7 @@ export function LoginPainel() {
         <footer className={s.rodape}>
           <span>SESSÃO CIFRADA · TLS</span>
           <span>ACESSO REGISTRADO</span>
+          <a href="/privacidade">Privacidade</a>
         </footer>
       </section>
     </main>

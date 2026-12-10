@@ -10,5 +10,7 @@ import { ChavesIntegracaoService } from './chaves.service';
   imports: [GenieacsModule, AuthModule],
   controllers: [IntegracaoController, ChavesIntegracaoController],
   providers: [IntegracaoGuard, ChavesIntegracaoService],
+  // O ZTP reutiliza o guard para a chave dedicada do GenieACS (C1).
+  exports: [IntegracaoGuard, ChavesIntegracaoService],
 })
 export class IntegracaoModule {}

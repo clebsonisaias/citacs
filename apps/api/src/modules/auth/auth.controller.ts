@@ -43,7 +43,7 @@ export class AuthController {
   async login(@Body() dto: LoginDto, @Req() req: Request, @Res({ passthrough: true }) res: Response) {
     const ip = ipReal(req.headers['x-forwarded-for'], req.socket?.remoteAddress);
     try {
-      const { token, usuario } = await this.auth.login(dto.login, dto.senha);
+      const { token, usuario } = await this.auth.login(dto.login, dto.senha, ip);
       res.cookie(COOKIE, token, {
         httpOnly: true,
         secure: process.env.NODE_ENV === 'production',
@@ -65,7 +65,13 @@ export class AuthController {
   @HttpCode(204)
   async logout(@Req() req: Request, @Res({ passthrough: true }) res: Response) {
     await this.auth.logout(lerCookie(req.headers.cookie, COOKIE));
-    res.clearCookie(COOKIE, { path: '/' });
+    // B4: os mesmos atributos da criação, senão o navegador pode manter o cookie.
+    res.clearCookie(COOKIE, {
+      path: '/',
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+    });
   }
 
   @SenhaTemporariaOk()
@@ -78,8 +84,43 @@ export class AuthController {
   @Auditar('senha trocada')
   @Post('senha')
   @HttpCode(204)
-  trocarSenha(@Req() req: ReqLogada, @Body() dto: TrocarSenhaDto) {
-    return this.auth.trocarSenha(req.usuario, req.tokenSessao, dto.atual, dto.nova);
+  async trocarSenha(@Req() req: ReqLogada, @Body() dto: TrocarSenhaDto, @Res({ passthrough: true }) res: Response) {
+    // B2: a troca gira a sessão — o cookie passa a valer o token novo.
+    const { token } = await this.auth.trocarSenha(req.usuario, req.tokenSessao, dto.atual, dto.nova);
+    res.cookie(COOKIE, token, {
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+      path: '/',
+      maxAge: SESSAO_HORAS * 3600_000,
+    });
+  }
+
+  /** Sessões ativas do usuário (B2). */
+  @SenhaTemporariaOk()
+  @Get('sessoes')
+  sessoes(@Req() req: ReqLogada) {
+    return this.auth.listarSessoes(req.usuario.id);
+  }
+
+  /** Encerra as outras sessões, mantendo a atual (B2). */
+  @Post('sessoes/encerrar-outras')
+  async encerrarOutras(@Req() req: ReqLogada) {
+    const encerradas = await this.auth.encerrarOutrasSessoes(req.usuario.id, req.tokenSessao);
+    return { encerradas };
+  }
+
+  /** Encerra todas as sessões, inclusive a atual (B2). */
+  @Post('sessoes/encerrar-todas')
+  @HttpCode(204)
+  async encerrarTodas(@Req() req: ReqLogada, @Res({ passthrough: true }) res: Response) {
+    await this.auth.encerrarTodasSessoes(req.usuario.id);
+    res.clearCookie(COOKIE, {
+      path: '/',
+      httpOnly: true,
+      secure: process.env.NODE_ENV === 'production',
+      sameSite: 'strict',
+    });
   }
 }
 
@@ -111,6 +152,13 @@ export class UsuariosController {
   novaSenha(@Param('id', ParseIntPipe) id: number, @Req() req: ReqLogada) {
     return this.auth.novaSenhaTemporaria(id, req.usuario);
   }
+
+  /** Exclusão de dados do titular (LGPD, art. 18, VI): anonimiza usuário e auditoria. */
+  @Auditar('dados excluídos (LGPD)')
+  @Post(':id/excluir-dados')
+  excluirDados(@Param('id', ParseIntPipe) id: number, @Req() req: ReqLogada) {
+    return this.auth.excluirDadosTitular(id, req.usuario);
+  }
 }
 
 /** Quem fez o quê (só admin). */
@@ -122,5 +170,13 @@ export class AuditoriaController {
   @Get()
   listar(@Query('limite') limite?: string) {
     return this.auditoria.listar(limite ? parseInt(limite, 10) || 300 : 300);
+  }
+
+  /** Expurgo de registros antigos (B8): mantém só os últimos `dias` (padrão 180). */
+  @Post('expurgo')
+  async expurgo(@Body() body: { dias?: number }) {
+    const dias = body?.dias && Number.isFinite(body.dias) ? Math.min(Math.max(Math.trunc(body.dias), 30), 3650) : 180;
+    const removidos = await this.auditoria.expurgarAntigos(dias);
+    return { removidos, dias };
   }
 }

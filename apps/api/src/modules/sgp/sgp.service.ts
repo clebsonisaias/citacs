@@ -12,6 +12,8 @@ import {
 import { OnuBridgeTelemetry } from '@citacs/shared';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
+import { Escrita } from '../auth/auth.guard';
+import { Auditar } from '../auth/auditoria.service';
 
 const CACHE_MS = 10 * 60_000;
 
@@ -360,6 +362,8 @@ export class ClienteController {
   }
 
   /** Desconecta a sessão PPPoE deste roteador no BRAS através do SGP. */
+  @Escrita()
+  @Auditar('desconectar pppoe', { freio: true })
   @Post(':id/desconectar-pppoe')
   async desconectarPppoe(@Param('id') id: string) {
     if (!this.sgp.configurado) throw new ServiceUnavailableException('Integração SGP não configurada');

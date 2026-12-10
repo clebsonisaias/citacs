@@ -40,6 +40,11 @@ export class ZtpService implements OnModuleDestroy {
       () => undefined,
       (e) => {
         this.pronto = undefined;
+        // Usuário só DML (M5): sem permissão de DDL, as tabelas já existem por migration.
+        if (/permission denied|insufficient privilege|must be owner/i.test((e as Error).message)) {
+          this.logger.warn('Sem permissão de DDL no banco — assumindo tabelas criadas por migration (M5).');
+          return undefined;
+        }
         throw e;
       },
     ));
@@ -78,7 +83,7 @@ export class ZtpService implements OnModuleDestroy {
         // Compara direto se o phy_addr bate com o serial
         if (phy === serialLimpo) return true;
 
-        // Decodifica se for hex (ex: 48575443... -> HWTC...)
+        // Decodifica se for hex (ex: 48575443... -> HWTC...): só vale igualdade exata.
         let decoded = '';
         if (phy.length >= 8) {
           try {
@@ -86,12 +91,9 @@ export class ZtpService implements OnModuleDestroy {
           } catch {}
         }
 
-        if (decoded && (decoded === serialLimpo || serialLimpo.includes(decoded) || decoded.includes(serialLimpo))) {
-          return true;
-        }
-
-        // Se o serial do ACS tiver apenas a parte final (ex: 5A7E8E43)
-        if (serialLimpo.length >= 8 && (phy.endsWith(serialLimpo) || (decoded && decoded.endsWith(serialLimpo)))) {
+        // C1: sem casamento difuso (includes/endsWith). Serial parcial facilitava
+        // enumerar ONUs; agora só vale o serial exato (ou o MAC conferido abaixo).
+        if (decoded && decoded === serialLimpo) {
           return true;
         }
 
@@ -221,6 +223,27 @@ export class ZtpService implements OnModuleDestroy {
       oltNome,
       cto,
     };
+  }
+
+  /**
+   * Registra tentativa de provisionamento negada (limite por IP) — sem senha.
+   */
+  async registrarTentativaNegada(serial: string, ip: string, motivo: string): Promise<void> {
+    await this.db().catch(() => undefined);
+    await this.pool
+      .query(
+        `INSERT INTO ztp_logs (serial, mac, status, detalhes) VALUES ($1, NULL, 'NEGADO', $2)`,
+        [serial.slice(0, 64), `IP ${ip}: ${motivo}`],
+      )
+      .catch(() => undefined);
+  }
+
+  /** Expurgo de logs antigos (B8): mantém só os últimos `dias` (padrão 180). */
+  async expurgarLogs(dias = 180): Promise<number> {
+    await this.db();
+    const { rowCount } = await this.pool.query(`DELETE FROM ztp_logs WHERE criado_em < now() - make_interval(days => $1)`, [dias]);
+    this.logger.log(`Expurgo ztp_logs: ${rowCount} registro(s) com mais de ${dias} dias removidos.`);
+    return rowCount ?? 0;
   }
 
   /**
