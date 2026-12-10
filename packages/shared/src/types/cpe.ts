@@ -180,3 +180,58 @@ export interface ZtpRegistroLog {
   detalhes?: string;
   criadoEm: string;
 }
+
+/** Cliente afetado por um incidente de fibra (Guardião de Quedas em Massa). */
+export interface ClienteIncidenteFibra {
+  nome: string;
+  login: string;
+  contrato?: string | number;
+  cto?: string;
+  sinalAnteriorRx: number | null;
+}
+
+/** Queda em massa numa porta PON / CTO detectada pelo cruzamento de ONUs do SGP. */
+export interface IncidenteFibra {
+  id: string;
+  oltNome: string;
+  slot: number;
+  pon: number;
+  ctosAfetadas: string[];
+  totalClientesAfetados: number;
+  clientes: ClienteIncidenteFibra[];
+  tipo: 'ROMPIMENTO_CABO' | 'FALHA_ENERGIA_CTO' | 'QUEDA_PON';
+  probabilidadeRompimento: number;
+  horarioInicio: string; // ISO date
+  status: 'EM_ANDAMENTO' | 'RESOLVIDO';
+  diagnosticoIa: string;
+  acaoRecomendadaFusao: string;
+}
+
+/** Divergência entre o ACS e o SGP (comodato/patrimônio). */
+export interface CpeFantasmaAlerta {
+  id: string;
+  tipo: 'CLIENTE_CANCELADO_ATIVO';
+  serialAcs: string;
+  macAcs?: string;
+  fabricante: string;
+  modelo: string;
+  loginPppoe: string;
+  clienteSgpNome: string;
+  contratoId?: string | number | null;
+  contratoStatus?: string | null;
+  identificadoEm: string; // ISO date
+  detalhes: string;
+}
+
+/** Resultado do teste de ping TR-143 (mesmo formato do PingDiagnosticResult). */
+export type Tr143PingResult = PingDiagnosticResult;
+
+/** Resultado do último DownloadDiagnostics TR-143. */
+export interface Tr143SpeedtestResult {
+  state: string;
+  downloadUrl: string;
+  bytesReceived: number;
+  durationMs: number;
+  speedMbps: number;
+  completed: boolean;
+}
