@@ -8,6 +8,7 @@ import { SgpModule } from './modules/sgp/sgp.module';
 import { IntegracaoModule } from './modules/integracao/integracao.module';
 import { SaudeModule } from './modules/saude/saude.module';
 import { ZtpModule } from './modules/ztp/ztp.module';
+import { LgpdModule } from './modules/lgpd/lgpd.module';
 
 @Module({
   imports: [
@@ -23,6 +24,7 @@ import { ZtpModule } from './modules/ztp/ztp.module';
     IntegracaoModule,
     SaudeModule,
     ZtpModule,
+    LgpdModule,
   ],
 })
 export class AppModule {}

@@ -3,6 +3,7 @@ import { Reflector } from '@nestjs/core';
 import { Pool } from 'pg';
 import { Observable, tap } from 'rxjs';
 import { ACOES_ESCRITA_INTEGRACAO, Contagem, decidirFreio, FREIO, ipReal, semSegredos } from './auditoria-util';
+import { viaFuncao } from '../lgpd/lgpd-util';
 
 export type Resultado = 'ok' | 'erro' | 'bloqueado' | 'pendente';
 interface Quem {
@@ -61,10 +62,17 @@ export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
    * registros antigos. Idempotente: depois da primeira vez não acha mais nada.
    */
   private async limparSenhasAntigas() {
-    const { rowCount } = await this.pool.query(
-      `UPDATE auditoria SET detalhe = detalhe - 'corpo' WHERE acao = 'senha trocada' AND jsonb_typeof(detalhe) = 'object' AND detalhe ? 'corpo'`,
-    );
-    if (rowCount) this.logger.warn(`Auditoria: ${rowCount} registro(s) de troca de senha tinham a senha em texto puro e foram limpos.`);
+    try {
+      const { rowCount } = await this.pool.query(
+        `UPDATE auditoria SET detalhe = detalhe - 'corpo' WHERE acao = 'senha trocada' AND jsonb_typeof(detalhe) = 'object' AND detalhe ? 'corpo'`,
+      );
+      if (rowCount) this.logger.warn(`Auditoria: ${rowCount} registro(s) de troca de senha tinham a senha em texto puro e foram limpos.`);
+    } catch (e) {
+      // Com a migração 005 a API não altera mais a auditoria (só INSERT/SELECT). A 005 só é aplicada
+      // depois desta limpeza ter rodado uma vez, então aqui não há mais nada a limpar: segue sem ela,
+      // senão a trilha inteira (e o freio, que lê a trilha) ficaria fora do ar.
+      if ((e as { code?: string })?.code !== '42501') throw e;
+    }
   }
 
   async onModuleInit() {
@@ -155,7 +163,11 @@ export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
   /** Fecha a reserva com o resultado da alteração. */
   async concluirReserva(id: number, resultado: 'ok' | 'erro', detalhe: unknown) {
     try {
-      await this.pool.query(`UPDATE auditoria SET resultado = $2, detalhe = $3 WHERE id = $1`, [id, resultado, JSON.stringify(semSegredos(detalhe) ?? null)]);
+      const corpo = JSON.stringify(semSegredos(detalhe) ?? null);
+      // Com a migração 005, o usuário da API só fecha a reserva por esta função (só 'pendente' vira 'ok'/'erro').
+      await viaFuncao(this.pool, 'citacs_concluir_reserva', [id, resultado, corpo], async () =>
+        (await this.pool.query(`UPDATE auditoria SET resultado = $2, detalhe = $3 WHERE id = $1 AND resultado = 'pendente'`, [id, resultado, corpo])).rowCount ?? 0,
+      );
     } catch (e) {
       // A reserva fica como "pendente" e segue contando no freio; só o resultado se perde.
       this.logger.error(`Falha ao concluir a reserva ${id}: ${(e as Error).message}`);
@@ -174,7 +186,10 @@ export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
   /** Expurgo de registros antigos (B8): mantém só os últimos `dias` (padrão 180). */
   async expurgarAntigos(dias = 180): Promise<number> {
     await this.db();
-    const { rowCount } = await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias]);
+    // Com a migração 005, o usuário da API não apaga a auditoria direto (só por esta função, mínimo 30 dias).
+    const rowCount = await viaFuncao(this.pool, 'citacs_expurgar_auditoria', [dias], async () =>
+      (await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias])).rowCount ?? 0,
+    );
     this.logger.log(`Expurgo auditoria: ${rowCount} registro(s) com mais de ${dias} dias removidos.`);
     return rowCount ?? 0;
   }

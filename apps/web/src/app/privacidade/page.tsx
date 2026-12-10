@@ -52,13 +52,24 @@ export default function PrivacidadePage() {
         é restrito à equipe autorizada do provedor e aos sistemas que operam a rede
         (GenieACS, SGP e AtendeHub), cada um com acesso só ao necessário.
       </p>
+      <p className="mb-4">
+        O assistente de diagnóstico (Copilot) pode usar um serviço de inteligência artificial
+        de terceiro (OpenAI, com servidores fora do Brasil). Antes do envio, o CITacs retira
+        IP, MAC, endereço completo, SSID e qualquer senha. Vão o nome e o login PPPoE do
+        cliente, o plano, o bairro e a cidade, e os dados técnicos do roteador (sinal,
+        quedas, uso de canal), só quando um técnico pede o diagnóstico. Essa
+        transferência internacional se apoia nas garantias contratuais do fornecedor
+        (art. 33 da LGPD).
+      </p>
 
       <h2 className="mb-2 mt-6 text-lg font-semibold">5. Retenção e exclusão</h2>
       <p className="mb-4">
         Registros de auditoria e de provisionamento são mantidos por até 180 dias e depois
-        apagados automaticamente. O titular pode pedir a confirmação, o acesso, a correção
+        apagados automaticamente, uma vez por dia. O titular pode pedir a confirmação, o acesso, a correção
         e a exclusão dos seus dados (art. 18 da LGPD) pelo canal da seção 6. A exclusão
-        anonimiza os registros do titular no painel; dados que a lei obriga a guardar por
+        anonimiza os registros do titular no CITacs (pelo login PPPoE, para clientes, ou
+        pela conta, para a equipe), e o pedido é repassado ao SGP e ao GenieACS quando
+        os abranger; dados que a lei obriga a guardar por
         mais tempo ficam retidos só pelo prazo legal.
       </p>
 
