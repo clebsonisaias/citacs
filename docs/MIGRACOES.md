@@ -13,9 +13,11 @@ um usuário só DML (ela registra um aviso no log e segue).
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/001-senha-temporaria-expiracao.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/002-usuario-app-dml.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-senha-temporaria-uso-unico.sql
+psql "$DATABASE_URL_ADMIN" -f docs/migrations/004-sessao-inatividade-rotacao.sql
 ```
 
-Ordem: **001, 002, 003**. Todas são idempotentes (dá para rodar de novo).
+Ordem: **001, 002, 003, 004**. Todas são idempotentes (dá para rodar de novo). A 003 e a 004 precisam
+estar aplicadas ANTES de subir a versão da API que as usa, se a API já roda com o usuário só DML.
 
 ## Arquivos
 
@@ -24,6 +26,7 @@ Ordem: **001, 002, 003**. Todas são idempotentes (dá para rodar de novo).
 | `001-senha-temporaria-expiracao.sql` | Coluna `senha_temporaria_expira_em` (M3), tabelas `senhas_anteriores` (B6) e `tentativas_login` (M2) |
 | `002-usuario-app-dml.sql` | Usuário `citacs_app` só com SELECT/INSERT/UPDATE/DELETE (M5) |
 | `003-senha-temporaria-uso-unico.sql` | Senha temporária de uso único e 1 h de validade; limpa senha em texto puro da auditoria |
+| `004-sessao-inatividade-rotacao.sql` | Colunas `ultimo_uso`, `girada_em` e `familia` em `sessoes` (inatividade, rotação e família do token) |
 
 ## Depois de aplicar a 002
 

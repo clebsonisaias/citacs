@@ -59,6 +59,12 @@ services:
       # C1: a chave do GenieACS (sistema `genieacs`) é obrigatória para o /api/ztp/provision-info.
       INTEGRACAO_CHAVES: ${INTEGRACAO_CHAVES:-}
       INTEGRACAO_LIMITE_MIN: ${INTEGRACAO_LIMITE_MIN:-60}
+      # Quem pode ALTERAR roteador pela integração (vazio = qualquer chave menos a "genieacs").
+      INTEGRACAO_SISTEMAS_ESCRITA: ${INTEGRACAO_SISTEMAS_ESCRITA:-}
+      INTEGRACAO_ESCRITA_MAX: ${INTEGRACAO_ESCRITA_MAX:-30}
+      # Sessão: cai após N minutos sem uso; o token é trocado a cada N minutos de uso.
+      SESSAO_INATIVIDADE_MIN: ${SESSAO_INATIVIDADE_MIN:-60}
+      SESSAO_ROTACAO_MIN: ${SESSAO_ROTACAO_MIN:-30}
       # C1: limite de provision-info por IP por minuto (padrão 30).
       ZTP_LIMITE_IP_MIN: ${ZTP_LIMITE_IP_MIN:-30}
     networks:

@@ -55,3 +55,9 @@ export async function DELETE(request: NextRequest, { params }: { params: Promise
   const resolved = await params;
   return proxy(request, resolved.path || []);
 }
+
+// Sem este, o "alterar perfil / desativar usuário" (PATCH /usuarios/:id) parava aqui com 405.
+export async function PATCH(request: NextRequest, { params }: { params: Promise<{ path: string[] }> }) {
+  const resolved = await params;
+  return proxy(request, resolved.path || []);
+}

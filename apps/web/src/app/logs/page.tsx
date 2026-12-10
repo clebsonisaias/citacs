@@ -11,7 +11,7 @@ interface Registro {
   ip: string | null;
   acao: string;
   alvo: string | null;
-  resultado: "ok" | "erro" | "bloqueado";
+  resultado: "ok" | "erro" | "bloqueado" | "pendente";
   detalhe: {
     corpo?: Record<string, unknown>;
     motivo?: string;
@@ -25,6 +25,7 @@ const COR: Record<Registro["resultado"], string> = {
   ok: "text-emerald-400 bg-emerald-500/10 border-emerald-500/20",
   erro: "text-red-300 bg-red-500/10 border-red-500/20",
   bloqueado: "text-amber-300 bg-amber-400/10 border-amber-400/30",
+  pendente: "text-sky-300 bg-sky-500/10 border-sky-500/20",
 };
 
 const quando = (iso: string) => new Date(iso).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "medium" });

@@ -164,3 +164,21 @@ export function nomeAtendente(v: unknown): string | null {
   const limpo = v.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, 80);
   return limpo || null;
 }
+
+/**
+ * Quais sistemas de integração podem ALTERAR roteador (Wi-Fi, reiniciar).
+ * `INTEGRACAO_SISTEMAS_ESCRITA=atendehub,citchat` restringe a essa lista; sem a
+ * variável, vale qualquer chave menos a do GenieACS (`genieacs`), que só existe
+ * para o provisionamento ZTP e fica guardada na configuração do GenieACS.
+ */
+export function sistemaPodeEscrever(sistema: string | undefined, env: string | undefined): boolean {
+  if (!sistema || sistema === 'genieacs') return false;
+  const lista = (env ?? '')
+    .split(',')
+    .map((s) => s.trim().toLowerCase())
+    .filter(Boolean);
+  return lista.length === 0 || lista.includes(sistema.toLowerCase());
+}
+
+/** Teto de alterações por sistema de integração, por janela do freio (10 min). */
+export const INTEGRACAO_ESCRITA_MAX = Math.max(Number(process.env.INTEGRACAO_ESCRITA_MAX) || 30, 1);
