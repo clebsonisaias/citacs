@@ -270,11 +270,14 @@ export class AuthService implements OnModuleInit, OnModuleDestroy {
       await cx.query('BEGIN');
       if (temporaria) {
         // Atômico: dois logins simultâneos com a mesma temporária, só um passa.
+        // Também presa à senha que acabou de ser conferida e ainda válida: se o admin gerar outra temporária
+        // no meio do caminho, a antiga não consome a nova (quem recebeu a nova ainda consegue entrar).
         const { rowCount } = await cx.query(
-          `UPDATE usuarios SET senha_temporaria_usada_em = now() WHERE id = $1 AND senha_temporaria_usada_em IS NULL`,
-          [u.id],
+          `UPDATE usuarios SET senha_temporaria_usada_em = now()
+           WHERE id = $1 AND senha_temporaria_usada_em IS NULL AND trocar_senha AND senha_hash = $2 AND senha_temporaria_expira_em > now()`,
+          [u.id, u.senha_hash],
         );
-        if (!rowCount) throw new BadRequestException('Esta senha temporária já foi usada. Peça outra ao administrador.');
+        if (!rowCount) throw new BadRequestException('Esta senha temporária não vale mais. Peça outra ao administrador.');
       }
       // Sessão aberta com a temporária só serve para trocar a senha e dura 30 minutos a partir do login
       // (vida própria: quem entra no minuto 58 da temporária ainda tem tempo de trocar).

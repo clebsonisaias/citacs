@@ -37,6 +37,8 @@ export function Sidebar() {
   const { mobileMenuOpen, setMobileMenuOpen } = useNav();
   const [usuario, setUsuario] = useState<UsuarioLogado | null>(null);
   const naLogin = pathname === "/login";
+  // Páginas públicas (o aviso de privacidade abre sem login, inclusive pelo link da tela de login).
+  const publica = pathname === "/privacidade";
 
   // Sessão vencida (12 h, ou parada além do limite de inatividade) ou senha temporária ainda
   // não trocada: volta para o login. Confere ao trocar de página e ao voltar para a aba,
@@ -46,10 +48,10 @@ export function Sidebar() {
     const conferir = () =>
       fetch("/api/auth/me")
         .then(async (r) => {
-          if (r.status === 401) return window.location.replace("/login");
+          if (r.status === 401) return publica ? undefined : window.location.replace("/login");
           if (!r.ok) return;
           const u = await r.json();
-          if (u.trocarSenha) return window.location.replace("/login");
+          if (u.trocarSenha) return publica ? undefined : window.location.replace("/login");
           setUsuario(u);
         })
         .catch(() => undefined);
@@ -57,7 +59,7 @@ export function Sidebar() {
     const aoVoltar = () => document.visibilityState === "visible" && conferir();
     document.addEventListener("visibilitychange", aoVoltar);
     return () => document.removeEventListener("visibilitychange", aoVoltar);
-  }, [naLogin, pathname]);
+  }, [naLogin, publica, pathname]);
 
   if (naLogin) return null;
 

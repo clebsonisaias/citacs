@@ -16,6 +16,19 @@ BEGIN
 END
 $$;
 
+-- 1b) Tabelas que a API criava sob demanda: com o usuário só DML ela não consegue mais criar.
+CREATE TABLE IF NOT EXISTS integracao_chaves (
+  id serial PRIMARY KEY,
+  sistema text NOT NULL,
+  descricao text NOT NULL DEFAULT '',
+  prefixo text NOT NULL,
+  hash text UNIQUE NOT NULL,
+  criado_por text NOT NULL,
+  criado_em timestamptz NOT NULL DEFAULT now(),
+  ultimo_uso timestamptz,
+  revogada_em timestamptz
+);
+
 -- 2) Dá só DML nas tabelas que a API usa (nada de CREATE/ALTER/DROP).
 GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO citacs_app;
 ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO citacs_app;
