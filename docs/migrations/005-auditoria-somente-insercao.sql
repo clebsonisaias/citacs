@@ -1,6 +1,6 @@
--- 003 — Trilha de auditoria só de inserção para a API (menor privilégio) e LGPD
+-- 005 — Trilha de auditoria só de inserção para a API (menor privilégio) e LGPD
 -- Banco: citacs (PostgreSQL 16). Rodar com o usuário ADMINISTRADOR do banco (dono das tabelas),
--- DEPOIS da 002 (usuário citacs_app). Idempotente.
+-- DEPOIS da 002 (usuário citacs_app) e das 003/004 dos outros PRs. Idempotente.
 --
 -- Por quê: com a 002, o usuário da API (citacs_app) ainda podia UPDATE/DELETE na
 -- auditoria e no ztp_logs. Quem roubasse a senha do banco da API apagava o rastro.

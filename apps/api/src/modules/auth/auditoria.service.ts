@@ -90,7 +90,7 @@ export class AuditoriaService implements OnModuleDestroy {
   /** Expurgo de registros antigos (B8): mantém só os últimos `dias` (padrão 180). */
   async expurgarAntigos(dias = 180): Promise<number> {
     await this.db();
-    // Com a migração 003, o usuário da API não apaga a auditoria direto (só por esta função, mínimo 30 dias).
+    // Com a migração 005, o usuário da API não apaga a auditoria direto (só por esta função, mínimo 30 dias).
     const rowCount = await viaFuncao(this.pool, 'citacs_expurgar_auditoria', [dias], async () =>
       (await this.pool.query(`DELETE FROM auditoria WHERE quando < now() - make_interval(days => $1)`, [dias])).rowCount ?? 0,
     );

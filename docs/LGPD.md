@@ -68,7 +68,7 @@ sessões vencidas e tentativas de login com mais de 1 dia. Rodar na hora:
   multiempresa no mesmo banco, é obrigatório coluna `tenant_id` em todas as tabelas
   e Row Level Security antes de pôr o segundo provedor.
 - Menor privilégio: API com usuário `citacs_app` só DML (migração 002); `auditoria`
-  e `ztp_logs` só INSERT/SELECT, com expurgo e anonimização só por funções (003).
+  e `ztp_logs` só INSERT/SELECT, com expurgo e anonimização só por funções (005).
 - Senhas com scrypt + salt; tokens de sessão e chaves de integração só como sha256.
 
 ## 7. Vazamento

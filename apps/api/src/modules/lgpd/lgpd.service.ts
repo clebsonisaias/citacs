@@ -11,9 +11,9 @@ const DIA_MS = 24 * 60 * 60 * 1000;
  * - pedidos do titular cliente (art. 18): consultar e anonimizar o que o CITacs
  *   guarda de um login PPPoE.
  *
- * Com a migração 003 aplicada, o usuário da API não apaga nem altera a auditoria
+ * Com a migração 005 aplicada, o usuário da API não apaga nem altera a auditoria
  * direto: passa pelas funções citacs_* (SECURITY DEFINER), que só fazem isso.
- * Sem a 003, cai no SQL direto (comportamento antigo).
+ * Sem a 005, cai no SQL direto (comportamento antigo).
  */
 @Injectable()
 export class LgpdService implements OnModuleInit, OnModuleDestroy {

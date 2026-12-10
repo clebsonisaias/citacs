@@ -244,7 +244,7 @@ export class AuthService implements OnModuleDestroy {
     );
     await this.pool.query(`DELETE FROM sessoes WHERE usuario_id = $1`, [alvoId]);
     await this.pool.query(`DELETE FROM senhas_anteriores WHERE usuario_id = $1`, [alvoId]);
-    // Com a migração 003, o usuário da API só altera a auditoria por esta função.
+    // Com a migração 005, o usuário da API só altera a auditoria por esta função.
     await viaFuncao(this.pool, 'citacs_anonimizar_usuario_auditoria', [alvoId], async () =>
       (await this.pool.query(`UPDATE auditoria SET login = 'titular excluído', ip = NULL, detalhe = NULL WHERE usuario_id = $1`, [alvoId])).rowCount ?? 0,
     );

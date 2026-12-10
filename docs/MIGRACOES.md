@@ -12,10 +12,10 @@ um usuário só DML (ela registra um aviso no log e segue).
 # Com o usuário administrador do banco (nunca com o usuário da API):
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/001-senha-temporaria-expiracao.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/002-usuario-app-dml.sql
-psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-auditoria-somente-insercao.sql
+psql "$DATABASE_URL_ADMIN" -f docs/migrations/005-auditoria-somente-insercao.sql
 ```
 
-Ordem: **001, depois 002, depois 003**. As duas são idempotentes (dá para rodar de novo).
+Ordem: **001, 002, as 003/004 dos outros PRs de segurança, depois 005**. A 005 vem por último e só depois que a API com o PR de senhas subir uma vez (ela limpa senhas antigas da auditoria na subida, o que a 005 passa a impedir). As duas são idempotentes (dá para rodar de novo).
 
 ## Arquivos
 
@@ -23,7 +23,7 @@ Ordem: **001, depois 002, depois 003**. As duas são idempotentes (dá para roda
 |---|---|
 | `001-senha-temporaria-expiracao.sql` | Coluna `senha_temporaria_expira_em` (M3), tabelas `senhas_anteriores` (B6) e `tentativas_login` (M2) |
 | `002-usuario-app-dml.sql` | Usuário `citacs_app` só com SELECT/INSERT/UPDATE/DELETE (M5) |
-| `003-auditoria-somente-insercao.sql` | `auditoria` e `ztp_logs` viram só INSERT/SELECT para a API; expurgo (mínimo 30 dias) e anonimização LGPD só pelas funções `citacs_*` |
+| `005-auditoria-somente-insercao.sql` | `auditoria` e `ztp_logs` viram só INSERT/SELECT para a API; expurgo (mínimo 30 dias) e anonimização LGPD só pelas funções `citacs_*` |
 
 ## Depois de aplicar a 002
 
@@ -33,10 +33,10 @@ Ordem: **001, depois 002, depois 003**. As duas são idempotentes (dá para roda
 3. Teste o login, a troca de senha e uma alteração de Wi-Fi.
 4. Só então revogue o `CREATE` do usuário antigo (passo 3 da 002).
 
-## Depois de aplicar a 003
+## Depois de aplicar a 005
 
 1. Conectado como `citacs_app`, `DELETE FROM auditoria WHERE false;` tem que dar
    *permission denied*, e `SELECT citacs_expurgar_auditoria(0);` tem que funcionar
    (e não apaga nada com menos de 30 dias).
 2. No painel, `POST /api/lgpd/retencao` (admin) tem que responder com os números.
-3. A API funciona com ou sem a 003: sem ela, usa o SQL direto (comportamento antigo).
+3. A API funciona com ou sem a 005: sem ela, usa o SQL direto (comportamento antigo).

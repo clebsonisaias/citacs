@@ -124,9 +124,9 @@ código nem no histórico. Apagar do histórico do git não adianta: o repositó
 público e pode ter sido clonado; a correção é rotacionar. Considere deixar o
 repositório privado.
 
-## 10. Aplicar a migração 003 (auditoria só de inserção)
+## 10. Aplicar a migração 005 (auditoria só de inserção)
 
-Depois da 002: `psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-auditoria-somente-insercao.sql`.
+Por último (depois das 003/004 dos outros PRs e de a API subir uma vez com o PR de senhas): `psql "$DATABASE_URL_ADMIN" -f docs/migrations/005-auditoria-somente-insercao.sql`.
 Detalhes e teste em `docs/MIGRACOES.md`.
 
 ## 11. LGPD: o que falta de pessoa/jurídico
