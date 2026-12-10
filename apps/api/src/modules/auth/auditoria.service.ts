@@ -1,4 +1,4 @@
-import { CallHandler, ExecutionContext, HttpException, HttpStatus, Injectable, Logger, NestInterceptor, OnModuleDestroy, SetMetadata } from '@nestjs/common';
+import { CallHandler, ExecutionContext, HttpException, HttpStatus, Injectable, Logger, NestInterceptor, OnModuleDestroy, OnModuleInit, SetMetadata } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 import { Pool } from 'pg';
 import { Observable, tap } from 'rxjs';
@@ -29,7 +29,7 @@ CREATE INDEX IF NOT EXISTS auditoria_quando ON auditoria (quando DESC);`;
 export const Auditar = (acao: string, opcoes: { freio?: boolean } = {}) => SetMetadata('auditar', { acao, freio: !!opcoes.freio });
 
 @Injectable()
-export class AuditoriaService implements OnModuleDestroy {
+export class AuditoriaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(AuditoriaService.name);
   private readonly pool = new Pool({ connectionString: process.env.DATABASE_URL, max: 3 });
   private pronto?: Promise<void>;
@@ -47,6 +47,23 @@ export class AuditoriaService implements OnModuleDestroy {
         throw e;
       },
     ));
+  }
+
+  /**
+   * Item 1 da auditoria (C2): antes da correção, a troca de senha gravava o corpo da
+   * requisição (`atual`/`nova`) em texto puro. Na subida, apaga esse corpo dos
+   * registros antigos. Idempotente: depois da primeira vez não acha mais nada.
+   */
+  async onModuleInit() {
+    try {
+      await this.db();
+      const { rowCount } = await this.pool.query(
+        `UPDATE auditoria SET detalhe = detalhe - 'corpo' WHERE acao = 'senha trocada' AND jsonb_typeof(detalhe) = 'object' AND detalhe ? 'corpo'`,
+      );
+      if (rowCount) this.logger.warn(`Auditoria: ${rowCount} registro(s) de troca de senha tinham a senha em texto puro e foram limpos.`);
+    } catch (e) {
+      this.logger.error(`Limpeza de senhas na auditoria falhou: ${(e as Error).message}`);
+    }
   }
 
   /** Grava sem nunca derrubar a requisição: se o banco falhar, fica no log da API. */

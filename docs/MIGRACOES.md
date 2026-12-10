@@ -12,9 +12,10 @@ um usuário só DML (ela registra um aviso no log e segue).
 # Com o usuário administrador do banco (nunca com o usuário da API):
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/001-senha-temporaria-expiracao.sql
 psql "$DATABASE_URL_ADMIN" -f docs/migrations/002-usuario-app-dml.sql
+psql "$DATABASE_URL_ADMIN" -f docs/migrations/003-senha-temporaria-uso-unico.sql
 ```
 
-Ordem: **001 antes da 002**. As duas são idempotentes (dá para rodar de novo).
+Ordem: **001, 002, 003**. Todas são idempotentes (dá para rodar de novo).
 
 ## Arquivos
 
@@ -22,6 +23,7 @@ Ordem: **001 antes da 002**. As duas são idempotentes (dá para rodar de novo).
 |---|---|
 | `001-senha-temporaria-expiracao.sql` | Coluna `senha_temporaria_expira_em` (M3), tabelas `senhas_anteriores` (B6) e `tentativas_login` (M2) |
 | `002-usuario-app-dml.sql` | Usuário `citacs_app` só com SELECT/INSERT/UPDATE/DELETE (M5) |
+| `003-senha-temporaria-uso-unico.sql` | Senha temporária de uso único e 1 h de validade; limpa senha em texto puro da auditoria |
 
 ## Depois de aplicar a 002
 

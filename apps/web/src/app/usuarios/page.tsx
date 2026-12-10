@@ -125,7 +125,7 @@ export default function UsuariosPage() {
               </button>
             </div>
             <p className="text-xs text-amber-200/80">
-              Ela aparece só agora. Passe para a pessoa por um canal privado; no primeiro acesso o sistema obriga a trocar.
+              Ela aparece só agora, vale 1 hora e serve para um único acesso. Passe para a pessoa por um canal privado; no primeiro acesso o sistema obriga a trocar.
             </p>
             <button onClick={() => setEntregar(null)} className="text-xs text-amber-200 underline underline-offset-2">
               Já entreguei, esconder
