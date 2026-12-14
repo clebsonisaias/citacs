@@ -2,7 +2,7 @@ import { Injectable, NotFoundException } from '@nestjs/common';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { CausaQuedaInfo, SgpService } from '../sgp/sgp.service';
 import { HistoricoQuedasService } from '../sgp/historico-quedas.service';
-import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
+import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite, ponInteira, refinarPorAlcance } from '../sgp/causa-queda';
 import { analisarSentidoOptico, leituraDoSgp, ponsComDefeitoDeModulo } from '../sgp/sentido-optico';
 import { diagnosticar } from '../genieacs/diagnostico';
 import { encontrarSumidosDoAcs, vereditoSumido } from '../sgp/sumido-acs';
@@ -417,6 +417,21 @@ export class CpeService {
       return rx === null || rx <= -38 || rx === 0;
     });
 
+    // Total de ONUs por PON e PONs por OLT, para saber se a PON (ou a OLT) caiu inteira.
+    const chaveDe = (o: any) => `${o.olt_name || 'OLT-Principal'}__slot_${o.slot ?? 0}__pon_${o.pon ?? 0}`;
+    const totalPorPon = new Map<string, number>();
+    for (const o of onus) totalPorPon.set(chaveDe(o), (totalPorPon.get(chaveDe(o)) || 0) + 1);
+    const caidasPorPon = new Map<string, number>();
+    for (const o of onusCaidas) caidasPorPon.set(chaveDe(o), (caidasPorPon.get(chaveDe(o)) || 0) + 1);
+    const ponsPorOlt = new Map<string, { total: number; inteiras: number }>();
+    for (const [chave, total] of totalPorPon) {
+      const olt = chave.split('__')[0];
+      const g = ponsPorOlt.get(olt) ?? { total: 0, inteiras: 0 };
+      g.total++;
+      if (ponInteira(caidasPorPon.get(chave) || 0, total)) g.inteiras++;
+      ponsPorOlt.set(olt, g);
+    }
+
     // Agrupa por OLT + Slot + PON
     const gruposPon = new Map<string, any[]>();
     for (const onu of onusCaidas) {
@@ -468,7 +483,14 @@ export class CpeService {
         };
       });
 
-      const { tipo, probabilidade, misto } = decidirTipoIncidente(contagem, ctosAfetadas.length);
+      const totalNaPon = totalPorPon.get(chave) || lista.length;
+      const olt = ponsPorOlt.get(oltNome) ?? { total: 1, inteiras: 0 };
+      const { tipo, probabilidade, misto } = refinarPorAlcance(decidirTipoIncidente(contagem, ctosAfetadas.length), {
+        caidas: lista.length,
+        totalNaPon,
+        ponsInteirasNaOlt: olt.inteiras,
+        totalPonsNaOlt: olt.total,
+      });
 
       // Início: a queda mais antiga que a OLT informou; senão, a data da leitura no SGP.
       const horasQueda = clientes.map((c) => c.ultimaQuedaEm).filter(Boolean).map((h) => Date.parse(h as string));
@@ -494,6 +516,12 @@ export class CpeService {
           diagnosticoIa += ' A queda passa de 2 horas.';
           acaoRecomendadaFusao += ' Como já passou de 2 horas: se a luz já voltou na região e as ONUs continuam caídas, tratar como possível rompimento (poste ou árvore pode ter levado o cabo junto).';
         }
+      } else if (tipo === 'FALHA_OLT') {
+        diagnosticoIa = `OLT ${oltNome} INTEIRA FORA: todas as ${olt.total} PONs desta OLT perderam (quase) todas as ONUs ao mesmo tempo. Não é a rede externa: é a OLT, a energia do POP ou o cabo que sai do POP.`;
+        acaoRecomendadaFusao = `Checar a OLT ${oltNome} e a energia/nobreak do POP antes de qualquer equipe de rua. Se a OLT estiver de pé, conferir o cabo que sai do POP (DIO e primeiros metros).`;
+      } else if (tipo === 'FALHA_PORTA_PON') {
+        diagnosticoIa = `PON ${slot}/${pon} INTEIRA SEM SINAL: ${lista.length} de ${totalNaPon} ONUs da PON caíram juntas, em ${ctosAfetadas.length} CTO(s) (${ctosTxt}). O defeito está antes do primeiro splitter: porta/módulo SFP da PON na OLT ${oltNome}, cordão no DIO ou tronco antes do splitter primário.`;
+        acaoRecomendadaFusao = `Primeiro, na central: ver alarmes da porta ${slot}/${pon} na OLT, medir a potência de saída e trocar o SFP/cordão se precisar (resolve em minutos). Só depois mandar equipe com OTDR no tronco até o splitter primário.`;
       } else if (tipo === 'ROMPIMENTO_CABO') {
         diagnosticoIa = `ALERTA DE CORTE DE FIBRA: ${lista.length} clientes sem sinal óptico espalhados em ${ctosAfetadas.length} caixas CTOs (${ctosTxt}). O padrão indica rompimento no cabo troncal da porta PON ${pon} da OLT ${oltNome}.`;
         acaoRecomendadaFusao = `Despachar equipe de fusão com OTDR na rota da OLT ${oltNome} (Slot ${slot}/PON ${pon}). Iniciar disparo a partir do DIO da central para localizar distância exata do corte em metros.`;
@@ -517,6 +545,7 @@ export class CpeService {
         pon,
         ctosAfetadas,
         totalClientesAfetados: lista.length,
+        totalOnusNaPon: totalNaPon,
         clientes,
         tipo,
         probabilidadeRompimento: probabilidade,

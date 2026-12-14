@@ -272,8 +272,10 @@ export interface ClienteIncidente {
  * FALHA_CTO: queda concentrada numa CTO (splitter, conector, ramal).
  * QUEDA_ENERGIA: a maioria caiu com Dying Gasp (falta de luz na região).
  * QUEDA_PON: sem causa conhecida suficiente para separar.
+ * FALHA_PORTA_PON: (quase) todas as ONUs da PON caíram: porta/SFP da OLT, DIO ou tronco antes do splitter primário.
+ * FALHA_OLT: todas as PONs da OLT caíram juntas: OLT ou POP.
  */
-export type TipoIncidenteFibra = 'ROMPIMENTO_CABO' | 'FALHA_CTO' | 'QUEDA_ENERGIA' | 'QUEDA_PON';
+export type TipoIncidenteFibra = 'ROMPIMENTO_CABO' | 'FALHA_CTO' | 'QUEDA_ENERGIA' | 'QUEDA_PON' | 'FALHA_PORTA_PON' | 'FALHA_OLT';
 
 export interface IncidenteFibra {
   id: string;
@@ -282,6 +284,8 @@ export interface IncidenteFibra {
   pon: number;
   ctosAfetadas: string[];
   totalClientesAfetados: number;
+  /** Todas as ONUs desta PON na lista do SGP (para ver se a PON caiu inteira). */
+  totalOnusNaPon?: number;
   clientes: ClienteIncidente[];
   tipo: TipoIncidenteFibra;
   /** Confiança (0–100) no tipo apontado. */

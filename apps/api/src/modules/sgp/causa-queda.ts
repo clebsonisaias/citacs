@@ -100,6 +100,33 @@ export function decidirTipoIncidente(
   return { tipo: 'QUEDA_PON', probabilidade: 50, misto };
 }
 
+export interface AlcanceQueda {
+  /** ONUs caídas nesta PON. */
+  caidas: number;
+  /** Todas as ONUs desta PON na lista do SGP. */
+  totalNaPon: number;
+  /** PONs desta OLT com (quase) todas as ONUs caídas. */
+  ponsInteirasNaOlt: number;
+  /** PONs desta OLT com ONUs na lista. */
+  totalPonsNaOlt: number;
+}
+
+/** PON com pelo menos 90% das ONUs caídas (e ao menos 4 ONUs, para não decidir com 3 casas). */
+export const ponInteira = (caidas: number, total: number) => total >= 4 && caidas / total >= 0.9;
+
+/**
+ * A PON inteira caiu por fibra (ou sem causa): o defeito está antes do primeiro splitter
+ * (porta/SFP da OLT, cordão no DIO ou tronco antes do splitter primário). Todas as PONs
+ * da OLT juntas: a OLT ou o POP. Queda de energia (Dying Gasp) não muda: é a região sem luz.
+ */
+export function refinarPorAlcance(d: DecisaoIncidente, a: AlcanceQueda): DecisaoIncidente {
+  if (d.tipo === 'QUEDA_ENERGIA' || !ponInteira(a.caidas, a.totalNaPon)) return d;
+  if (a.totalPonsNaOlt >= 2 && a.ponsInteirasNaOlt === a.totalPonsNaOlt) {
+    return { ...d, tipo: 'FALHA_OLT', probabilidade: 90 };
+  }
+  return { ...d, tipo: 'FALHA_PORTA_PON', probabilidade: 90 };
+}
+
 /** Queda de energia que já passou desse tempo merece olhar: a luz pode ter voltado e a fibra estar rompida. */
 export const ENERGIA_LIMITE_MS = 2 * 60 * 60 * 1000;
 
