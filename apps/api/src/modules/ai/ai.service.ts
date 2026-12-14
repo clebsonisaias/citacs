@@ -18,7 +18,7 @@ function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean) {
   if (!onu) return {};
   const quedasRepetidas = onu.quedasRecentes?.veredito ?? undefined;
   return online
-    ? { optica: onu.analiseOptica ?? undefined, quedasRepetidas }
+    ? { optica: onu.analiseOptica ?? undefined, quedasRepetidas, saudeOnu: onu.saude }
     : { causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null }, quedasRepetidas };
 }
 

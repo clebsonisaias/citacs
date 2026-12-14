@@ -91,6 +91,10 @@ export interface OnuBridgeTelemetry {
   distanciaMetros?: number | null;
   temperaturaC?: number | null;
   voltagemV?: number | null;
+  /** Corrente do laser em mA (sobe quando o laser envelhece). */
+  biasMa?: number | null;
+  /** Temperatura, tensão ou laser fora do normal. */
+  saude?: AchadoSaudeOnu[];
   tempoOnline?: string | null;
   ultimoMotivoQueda?: string | null;
   /** Causa classificada a partir de ultimoMotivoQueda (energia = Dying Gasp, fibra = LOS). */
@@ -100,6 +104,13 @@ export interface OnuBridgeTelemetry {
   /** Quedas desta ONU nos últimos dias, guardadas pelo ACS (a OLT só informa a última). */
   quedasRecentes?: ResumoQuedasOnu | null;
   atualizadoEm?: string | null;
+}
+
+export interface AchadoSaudeOnu {
+  tipo: 'temperatura' | 'tensao' | 'laser';
+  gravidade: 'critica' | 'alta';
+  diagnostico: string;
+  acao: string;
 }
 
 export interface ResumoQuedasOnu {

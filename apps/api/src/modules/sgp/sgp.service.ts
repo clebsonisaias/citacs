@@ -14,6 +14,7 @@ import { GenieacsService } from '../genieacs/genieacs.service';
 import { classificarCausaQueda, extrairHoraQueda, extrairMotivoQueda } from './causa-queda';
 import { analisarSentidoOptico } from './sentido-optico';
 import { HistoricoQuedasService } from './historico-quedas.service';
+import { analisarSaudeOnu, extrairBias } from './saude-onu';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
 
 const CACHE_MS = 10 * 60_000;
@@ -325,6 +326,7 @@ export class SgpService {
       let distanciaMetros: number | null = null;
       let temperaturaC: number | null = null;
       let voltagemV: number | null = null;
+      let biasMa: number | null = null;
       let tempoOnline: string | null = null;
       let ultimoMotivoQueda: string | null = null;
       let causaQueda: CausaQuedaOnu | null = null;
@@ -339,7 +341,7 @@ export class SgpService {
             const rxM = text.match(/Rx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
             const txM = text.match(/Tx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
             const oltRxM = text.match(/OLT Rx ONT optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
-            const tempM = text.match(/Temperature\(C\)\s*:\s*(\d+)/i);
+            const tempM = text.match(/Temperature\(C\)\s*:\s*(-?\d+)/i);
             const voltM = text.match(/Voltage\(V\)\s*:\s*([\d.]+)/i);
             const distM = text.match(/ONT distance\(m\)\s*:\s*(\d+)/i);
             const runM = text.match(/Run state\s*:\s*(\w+)/i);
@@ -351,6 +353,7 @@ export class SgpService {
             if (oltRxM) sinalOltRxDbm = parseFloat(oltRxM[1]);
             if (tempM) temperaturaC = parseInt(tempM[1], 10);
             if (voltM) voltagemV = parseFloat(voltM[1]);
+            biasMa = extrairBias(text);
             if (distM) distanciaMetros = parseInt(distM[1], 10);
             if (runM) status = runM[1].toLowerCase();
             if (snM) serialFormatado = snM[2].trim();
@@ -401,6 +404,8 @@ export class SgpService {
         distanciaMetros,
         temperaturaC,
         voltagemV,
+        biasMa,
+        saude: analisarSaudeOnu({ temperaturaC, voltagemV, biasMa, txDbm: sinalTxDbm }),
         tempoOnline,
         ultimoMotivoQueda,
         causaQueda,

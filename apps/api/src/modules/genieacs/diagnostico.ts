@@ -12,6 +12,8 @@
  */
 import { normalizarParams } from './cpe-normalizer.ts';
 import type { Params } from './cpe-normalizer.ts';
+import { analisarSaudeOnu } from '../sgp/saude-onu.ts';
+import type { AchadoSaudeOnu } from '@citacs/shared';
 
 export type Camada = 'fibra' | 'wan' | 'wifi-cobertura' | 'wifi-radio' | 'aparelhos';
 export type Gravidade = 'alta' | 'media' | 'baixa';
@@ -66,6 +68,8 @@ export interface OpcoesDiagnostico {
     levar: string;
   };  /** Quedas isoladas repetidas desta ONU, do histórico do ACS (ver sgp/quedas-repetidas.ts). */
   quedasRepetidas?: { diagnostico: string; acao: string; evitar: string; causa: string } | null;
+  /** Temperatura/tensão/laser lidos da OLT pelo SGP; sem eles, usa o que a ONT informa no TR-069. */
+  saudeOnu?: AchadoSaudeOnu[];
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -213,6 +217,20 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
         ? 'Mandar equipe de fusão: a fibra está boa na descida.'
         : 'Trocar a ONU antes de medir a fibra.',
     });
+  }
+
+  if (o.online) {
+    const saude = o.saudeOnu ?? analisarSaudeOnu({ temperaturaC: n.temperaturaC, voltagemV: n.voltagemV, biasMa: n.biasMa, txDbm: n.sinalTx });
+    for (const a of saude) {
+      achados.push({
+        camada: a.tipo === 'tensao' ? 'wan' : 'fibra',
+        gravidade: a.gravidade === 'critica' ? 'alta' : 'media',
+        mensagem: a.diagnostico,
+        evidencia: [o.saudeOnu ? 'leitura da ONU na OLT (SGP)' : 'leitura da ONT no TR-069'],
+        proximoTeste: a.acao,
+        evitar: a.tipo === 'tensao' ? 'Trocar a ONU antes de trocar a fonte.' : undefined,
+      });
+    }
   }
 
   const qr = o.quedasRepetidas;

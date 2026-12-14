@@ -226,6 +226,25 @@ export function OnuBridgeCard({ cpeId, routerOpticalRx, routerModel }: OnuBridge
             </div>
           )}
 
+          {/* Saúde do hardware da ONU (temperatura, tensão, laser) */}
+          {data.saude?.map((a) => (
+            <div
+              key={a.tipo}
+              className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                a.gravidade === "critica" ? "bg-rose-500/10 border-rose-500/20" : "bg-amber-500/10 border-amber-500/20"
+              }`}
+            >
+              <p className="font-semibold text-foreground">
+                {a.tipo === "temperatura" ? "ONU quente" : a.tipo === "tensao" ? "Fonte da ONU fora do normal" : "Laser da ONU gasto"}
+              </p>
+              <p className="text-zinc-300 leading-relaxed">{a.diagnostico}</p>
+              <p className="text-zinc-300 leading-relaxed">
+                <span className="font-semibold text-foreground">Ação: </span>
+                {a.acao}
+              </p>
+            </div>
+          ))}
+
           {/* Quedas repetidas só deste cliente (histórico do ACS) */}
           {data.quedasRecentes && data.quedasRecentes.total > 0 && (
             <div
@@ -305,7 +324,7 @@ export function OnuBridgeCard({ cpeId, routerOpticalRx, routerModel }: OnuBridge
                   <Cpu className="w-3 h-3" /> Temperatura / Tensão:
                 </span>
                 <span className="text-foreground font-medium">
-                  {data.temperaturaC} °C {data.voltagemV ? `· ${data.voltagemV} V` : ""}
+                  {data.temperaturaC} °C {data.voltagemV ? `· ${data.voltagemV} V` : ""} {data.biasMa ? `· laser ${data.biasMa} mA` : ""}
                 </span>
               </div>
             )}
