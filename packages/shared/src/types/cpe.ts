@@ -93,6 +93,8 @@ export interface OnuBridgeTelemetry {
   voltagemV?: number | null;
   tempoOnline?: string | null;
   ultimoMotivoQueda?: string | null;
+  /** Causa classificada a partir de ultimoMotivoQueda (energia = Dying Gasp, fibra = LOS). */
+  causaQueda?: CausaQuedaOnu | null;
   atualizadoEm?: string | null;
 }
 
@@ -179,4 +181,68 @@ export interface ZtpRegistroLog {
   status: 'SUCESSO' | 'PENDENTE_SGP' | 'ERRO';
   detalhes?: string;
   criadoEm: string;
+}
+
+// ── Quedas em massa (Radar) ─────────────────────────────────────────────────
+
+/**
+ * Causa da última queda da ONU, como a OLT informa.
+ * energia: Dying Gasp (a ONU avisou a OLT antes de apagar).
+ * fibra: LOS/LOSi/LOFi e afins (sumiu sem aviso: cabo, drop ou conector).
+ * manual: desativada, reiniciada ou reprovisionada pelo operador.
+ */
+export type CausaQuedaOnu = 'energia' | 'fibra' | 'manual' | 'desconhecida';
+
+export interface ClienteIncidente {
+  nome: string;
+  login: string;
+  contrato?: string | number;
+  cto?: string;
+  sinalAnteriorRx: number | null;
+  causaQueda?: CausaQuedaOnu;
+  /** Texto da OLT, como veio (ex.: "dying-gasp", "LOSi"). */
+  motivoQuedaBruto?: string | null;
+  /** Momento da última queda informado pela OLT, quando houver. */
+  ultimaQuedaEm?: string | null;
+}
+
+/**
+ * ROMPIMENTO_CABO: várias CTOs da mesma PON sem sinal (tronco).
+ * FALHA_CTO: queda concentrada numa CTO (splitter, conector, ramal).
+ * QUEDA_ENERGIA: a maioria caiu com Dying Gasp (falta de luz na região).
+ * QUEDA_PON: sem causa conhecida suficiente para separar.
+ */
+export type TipoIncidenteFibra = 'ROMPIMENTO_CABO' | 'FALHA_CTO' | 'QUEDA_ENERGIA' | 'QUEDA_PON';
+
+export interface IncidenteFibra {
+  id: string;
+  oltNome: string;
+  slot: number;
+  pon: number;
+  ctosAfetadas: string[];
+  totalClientesAfetados: number;
+  clientes: ClienteIncidente[];
+  tipo: TipoIncidenteFibra;
+  /** Confiança (0–100) no tipo apontado. */
+  probabilidadeRompimento: number;
+  contagemCausas: Record<CausaQuedaOnu, number>;
+  horarioInicio: string;
+  status: 'EM_ANDAMENTO' | 'RESOLVIDO';
+  diagnosticoIa: string;
+  acaoRecomendadaFusao: string;
+}
+
+export interface CpeFantasmaAlerta {
+  id: string;
+  tipo: 'CLIENTE_CANCELADO_ATIVO';
+  serialAcs?: string;
+  macAcs?: string;
+  fabricante?: string;
+  modelo?: string;
+  loginPppoe?: string;
+  clienteSgpNome?: string;
+  contratoId?: string | number | null;
+  contratoStatus?: string;
+  identificadoEm: string;
+  detalhes: string;
 }

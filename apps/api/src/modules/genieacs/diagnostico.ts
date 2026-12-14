@@ -49,6 +49,11 @@ export interface OpcoesDiagnostico {
   /** IP do servidor do POP: só ping até ele julga a última milha. */
   alvoReferencia?: string;
   planoMbps?: number;
+  /**
+   * Causa da última queda da ONU, lida da OLT pelo SGP (só faz sentido offline).
+   * energia = Dying Gasp (ONU avisou antes de apagar); fibra = LOS (sumiu sem aviso).
+   */
+  causaQueda?: { causa: 'energia' | 'fibra' | 'manual' | 'desconhecida'; motivo?: string | null };
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -156,13 +161,33 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
   const propostas: Proposta[] = [];
 
   if (!o.online) {
-    achados.push({
-      camada: 'wan', gravidade: 'alta',
-      mensagem: `CPE sem contato com o ACS${o.ultimoInform ? ` desde ${o.ultimoInform}` : ''}. Os dados abaixo podem estar desatualizados.`,
-      evidencia: ['sem Inform recente'],
-      proximoTeste: 'Ver na OLT se a ONU está online e no BRAS se o PPPoE está ativo; confirmar energia no cliente.',
-      evitar: 'Enviar comandos para a CPE: ela não vai receber até voltar.',
-    });
+    const semContato = `CPE sem contato com o ACS${o.ultimoInform ? ` desde ${o.ultimoInform}` : ''}. Os dados abaixo podem estar desatualizados.`;
+    const motivo = o.causaQueda?.motivo ? `OLT: ${o.causaQueda.motivo}` : null;
+    if (o.causaQueda?.causa === 'energia') {
+      achados.push({
+        camada: 'wan', gravidade: 'alta',
+        mensagem: `${semContato} A ONU caiu por falta de energia (Dying Gasp): avisou a OLT antes de apagar, então a fibra estava boa.`,
+        evidencia: ['sem Inform recente', motivo ?? 'Dying Gasp na OLT'],
+        proximoTeste: 'Confirmar com o cliente se há energia na casa (disjuntor, tomada, fonte da ONU) ou falta de luz no bairro.',
+        evitar: 'Abrir OS de fibra ou mandar técnico antes de confirmar a energia.',
+      });
+    } else if (o.causaQueda?.causa === 'fibra') {
+      achados.push({
+        camada: 'fibra', gravidade: 'alta',
+        mensagem: `${semContato} A ONU perdeu o sinal óptico (LOS) sem aviso de energia: problema provável no drop, conector ou CTO.`,
+        evidencia: ['sem Inform recente', motivo ?? 'LOS na OLT'],
+        proximoTeste: 'Ver se vizinhos da mesma CTO também caíram; se só este cliente, verificar drop e conectores.',
+        evitar: 'Pedir para o cliente reiniciar o roteador: sem sinal na fibra não resolve.',
+      });
+    } else {
+      achados.push({
+        camada: 'wan', gravidade: 'alta',
+        mensagem: semContato,
+        evidencia: motivo ? ['sem Inform recente', motivo] : ['sem Inform recente'],
+        proximoTeste: 'Ver na OLT se a ONU está online e no BRAS se o PPPoE está ativo; confirmar energia no cliente.',
+        evitar: 'Enviar comandos para a CPE: ela não vai receber até voltar.',
+      });
+    }
   }
 
   const rx = n.sinalRx;

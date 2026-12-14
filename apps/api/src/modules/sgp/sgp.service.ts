@@ -9,11 +9,20 @@ import {
   Post,
   ServiceUnavailableException,
 } from '@nestjs/common';
-import { OnuBridgeTelemetry } from '@citacs/shared';
+import { CausaQuedaOnu, OnuBridgeTelemetry } from '@citacs/shared';
 import { GenieacsService } from '../genieacs/genieacs.service';
+import { classificarCausaQueda, extrairHoraQueda, extrairMotivoQueda } from './causa-queda';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
 
 const CACHE_MS = 10 * 60_000;
+/** A causa de uma ONU que segue caída não muda; 10 min evita martelar a OLT a cada abertura do Radar. */
+const CAUSA_CACHE_MS = 10 * 60_000;
+
+export interface CausaQuedaInfo {
+  causa: CausaQuedaOnu;
+  motivoBruto: string | null;
+  ultimaQuedaEm: string | null;
+}
 
 /**
  * Leitura do SGP da NetGo. Só consulta; nunca altera nada lá.
@@ -28,9 +37,66 @@ export class SgpService {
   // Cache em memória por chave (username:<login> ou ip:<ip>)
   private readonly cache = new Map<string, { em: number; valor: ClienteSgp | null }>();
   private onusCache: { em: number; dados: any[] } | null = null;
+  // Causa da última queda por ONU (id do SGP). Só ONUs caídas são consultadas.
+  private readonly causaCache = new Map<string, { em: number; valor: CausaQuedaInfo }>();
 
   get configurado() {
     return !!(this.app && this.token);
+  }
+
+  /** Texto bruto que a OLT devolve para uma ONU (GET /api/fttx/onu/:id/info/), ou null. */
+  private async infoOnuTexto(onuId: string | number): Promise<string | null> {
+    const p = new URLSearchParams({ app: this.app, token: this.token });
+    const r = await fetch(`${this.url}/api/fttx/onu/${encodeURIComponent(String(onuId))}/info/?${p.toString()}`, {
+      method: 'GET',
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!r.ok) return null;
+    const d: any = await r.json();
+    return typeof d?.result === 'string' ? d.result : JSON.stringify(d);
+  }
+
+  /**
+   * Causa da última queda de uma ONU (Dying Gasp = energia, LOS = fibra), lida da OLT pelo SGP.
+   * Com cache de 10 min por ONU; em falha devolve "desconhecida" sem guardar, para tentar de novo depois.
+   */
+  async causaQuedaOnu(onuId: string | number): Promise<CausaQuedaInfo> {
+    const vazio: CausaQuedaInfo = { causa: 'desconhecida', motivoBruto: null, ultimaQuedaEm: null };
+    if (!this.configurado || onuId == null || onuId === '') return vazio;
+    const chave = String(onuId);
+    const guardado = this.causaCache.get(chave);
+    if (guardado && Date.now() - guardado.em < CAUSA_CACHE_MS) return guardado.valor;
+    try {
+      const texto = await this.infoOnuTexto(onuId);
+      if (texto == null) return vazio;
+      const motivoBruto = extrairMotivoQueda(texto);
+      const valor: CausaQuedaInfo = {
+        causa: classificarCausaQueda(motivoBruto),
+        motivoBruto,
+        ultimaQuedaEm: extrairHoraQueda(texto),
+      };
+      if (this.causaCache.size > 5000) this.causaCache.clear();
+      this.causaCache.set(chave, { em: Date.now(), valor });
+      return valor;
+    } catch (e) {
+      this.logger.debug(`Causa da queda da ONU ${chave} indisponível: ${(e as Error).message}`);
+      return vazio;
+    }
+  }
+
+  /**
+   * Causa da última queda da ONU do cliente (pelo login PPPoE), para o diagnóstico de CPE offline.
+   * Null quando o SGP não está configurado ou a ONU não foi achada.
+   */
+  async causaQuedaDoCliente(login?: string | null): Promise<{ causa: CausaQuedaOnu; motivo: string | null } | null> {
+    if (!this.configurado || !login) return null;
+    try {
+      const onu = await this.onuBridgeDoCliente({ login });
+      if (!onu.encontrado) return null;
+      return { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null };
+    } catch {
+      return null;
+    }
   }
 
   /** Lista ONUs com telemetria óptica do SGP (com cache em memória de 5 minutos). */
@@ -258,19 +324,14 @@ export class SgpService {
       let voltagemV: number | null = null;
       let tempoOnline: string | null = null;
       let ultimoMotivoQueda: string | null = null;
+      let causaQueda: CausaQuedaOnu | null = null;
       let status = onu.service_status === 1 ? 'online' : 'offline';
 
       // Tenta obter telemetria em tempo real da OLT via /api/fttx/onu/:id/info/
       if (onu.id) {
         try {
-          const pInfo = new URLSearchParams({ app: this.app, token: this.token });
-          const rInfo = await fetch(`${this.url}/api/fttx/onu/${onu.id}/info/?${pInfo.toString()}`, {
-            method: 'GET',
-            signal: AbortSignal.timeout(10_000),
-          });
-          if (rInfo.ok) {
-            const dInfo: any = await rInfo.json();
-            const text: string = typeof dInfo?.result === 'string' ? dInfo.result : JSON.stringify(dInfo);
+          const text = await this.infoOnuTexto(onu.id);
+          if (text) {
 
             const rxM = text.match(/Rx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
             const txM = text.match(/Tx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
@@ -281,7 +342,6 @@ export class SgpService {
             const runM = text.match(/Run state\s*:\s*(\w+)/i);
             const snM = text.match(/SN\s*:\s*([A-Za-z0-9]+)\s*\(([^)]+)\)/i);
             const durM = text.match(/ONT online duration\s*:\s*([^\r\n]+)/i);
-            const downM = text.match(/Last down cause\s*:\s*([^\r\n]+)/i);
 
             if (rxM) sinalRxDbm = parseFloat(rxM[1]);
             if (txM) sinalTxDbm = parseFloat(txM[1]);
@@ -292,7 +352,8 @@ export class SgpService {
             if (runM) status = runM[1].toLowerCase();
             if (snM) serialFormatado = snM[2].trim();
             if (durM) tempoOnline = durM[1].trim();
-            if (downM) ultimoMotivoQueda = downM[1].trim();
+            ultimoMotivoQueda = extrairMotivoQueda(text);
+            causaQueda = classificarCausaQueda(ultimoMotivoQueda);
           }
         } catch (e) {
           this.logger.debug(`infoOnu detalhado falhou (usando valores do SGP): ${(e as Error).message}`);
@@ -323,6 +384,7 @@ export class SgpService {
         voltagemV,
         tempoOnline,
         ultimoMotivoQueda,
+        causaQueda,
         atualizadoEm: onu.info_date || new Date().toISOString(),
       };
     } catch (e) {
