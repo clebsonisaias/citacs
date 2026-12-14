@@ -1,9 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, NotFoundException } from '@nestjs/common';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { CausaQuedaInfo, SgpService } from '../sgp/sgp.service';
 import { HistoricoQuedasService } from '../sgp/historico-quedas.service';
 import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
 import { analisarSentidoOptico, leituraDoSgp, ponsComDefeitoDeModulo } from '../sgp/sentido-optico';
+import { diagnosticar } from '../genieacs/diagnostico';
 import { 
   AlertaRadarPreditivo, 
   CpeDevice, 
@@ -68,6 +69,21 @@ export class CpeService {
       }
     }
     return cpe;
+  }
+
+  /** "Está lento": link ou Wi-Fi, com o que oferecer e a frase para o cliente. */
+  async vereditoLentidao(id: string) {
+    const achado = await this.genieacsService.getDeviceComParams(id);
+    if (!achado) throw new NotFoundException('Dispositivo não encontrado no ACS');
+    const { cpe, params } = achado;
+    if (!cpe.online) return { online: false, lentidao: null };
+    const [planoMbps, onu] = await Promise.all([
+      this.sgpService.planoMbpsDoCpe(cpe),
+      this.sgpService.leituraOnuDoCliente(cpe.pppoeUsername),
+    ]);
+    // Com a ONU bridge lida da OLT, fibra ruim também conta como "é o link".
+    const d = diagnosticar(params, { online: true, ultimoInform: cpe.lastInform, planoMbps, optica: onu?.analiseOptica ?? undefined });
+    return { online: true, lentidao: d.lentidao };
   }
 
   async getParameters(id: string): Promise<Array<[string, string, boolean]>> {

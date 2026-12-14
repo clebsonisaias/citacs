@@ -10,10 +10,12 @@
  *
  * Puro: não chama rede nem banco. Testado em apps/api/test/diagnostico.test.mjs.
  */
-import { normalizarParams } from './cpe-normalizer.ts';
+import { bandasWifi, normalizarParams } from './cpe-normalizer.ts';
 import type { Params } from './cpe-normalizer.ts';
 import { analisarSaudeOnu } from '../sgp/saude-onu.ts';
 import { explicarErroPpp } from './pppoe.ts';
+import { vereditoLentidao } from './lentidao.ts';
+import type { VereditoLentidao } from './lentidao.ts';
 import type { AchadoSaudeOnu } from '@citacs/shared';
 
 export type Camada = 'fibra' | 'wan' | 'wifi-cobertura' | 'wifi-radio' | 'aparelhos';
@@ -44,6 +46,8 @@ export interface Diagnostico {
   achados: Achado[];
   propostas: Proposta[];
   resumo: string;
+  /** "Está lento": é o link ou o Wi-Fi, e o que oferecer ao cliente. */
+  lentidao: VereditoLentidao;
 }
 
 export interface OpcoesDiagnostico {
@@ -122,12 +126,19 @@ export function extrairEstacoesWifi(p: Params, hosts: ReturnType<typeof extrairH
     if (m) (porChave[`${m[1]}/${m[2]}`] = porChave[`${m[1]}/${m[2]}`] || {})[m[3]] = valor;
   }
   const porMac = new Map(hosts.filter((h) => h.mac).map((h) => [h.mac, h]));
-  return Object.values(porChave)
-    .map((d) => {
+  const bandas = new Map(bandasWifi(p));
+  // TR-181: o AccessPoint aponta para o SSID (SSIDReference "Device.WiFi.SSID.2"), que é quem tem banda.
+  const bandaDe = (chave: string): '2.4GHz' | '5GHz' | null => {
+    const rede = chave.split('/')[0];
+    const ref = p[`Device.WiFi.AccessPoint.${rede}.SSIDReference`]?.match(/SSID\.(\d+)/)?.[1];
+    return bandas.get(ref ?? rede) ?? null;
+  };
+  return Object.entries(porChave)
+    .map(([chave, d]) => {
       const mac = normMac(d.MACAddress);
       const rssi = parseRssi(d.Rssi ?? d.SignalStrength ?? d.RSSI);
       // Sem o HostName o atendente veria só um MAC, que não diz nada ao cliente.
-      return { mac, nome: porMac.get(mac)?.nome || null, rssi, qualidade: classificarRssi(rssi) };
+      return { mac, nome: porMac.get(mac)?.nome || null, rssi, qualidade: classificarRssi(rssi), banda: bandaDe(chave) };
     })
     .filter((w) => w.mac);
 }
@@ -363,7 +374,15 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
     : 'Nenhuma anomalia nos dados que o ACS enxerga.');
   partes.push('Nenhuma configuração foi alterada.');
 
+  const lentidao = vereditoLentidao({
+    achados,
+    estacoes,
+    tem5g: n.wifi.some((w) => w.banda === '5GHz' && w.ativo),
+    ativos,
+  });
+
   return {
+    lentidao,
     camadaProvavel: principal?.camada ?? null,
     confianca: principal?.gravidade ?? null,
     achados,

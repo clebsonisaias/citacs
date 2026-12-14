@@ -143,6 +143,8 @@ export class AiService {
     const detalhe = diag.achados
       .map((a) => `• [${a.camada}] ${a.mensagem}\n  Evidência: ${a.evidencia.join('; ')}\n  Próximo teste: ${a.proximoTeste}${a.evitar ? `\n  Evitar: ${a.evitar}` : ''}`)
       .join('\n');
+    const l = diag.lentidao;
+    const lentidao = `Se o cliente reclama de lentidão: ${l.titulo}. ${l.explicacao} O que fazer: ${l.oferecer}`;
 
     // Se o provedor (CITmax ou Netgo) for autorizado para OpenAI, enriquecemos com LLM
     const canUseOpenAi = this.isTenantAllowedForOpenAi(tenantId, cpe);
@@ -158,6 +160,7 @@ Analise a telemetria desta ONT e emita um laudo técnico conciso em português d
 - Wi-Fi Configurado: ${JSON.stringify(cpe.wifi)}
 - Diagnóstico por camadas (regras locais, já com evidência):
 ${detalhe || 'Nenhuma anomalia nos dados do ACS.'}
+- ${lentidao}
 
 Instruções específicas:
 1. Parta do diagnóstico por camadas acima; não contradiga a evidência nem invente medições que não estão aqui.
@@ -197,7 +200,7 @@ Instruções específicas:
         ? 'Dispositivo operando em parâmetros ideais de sinal óptico e conectividade.'
         : `Atenção requerida: ${issues.length} apontamento(s) de telemetria.`;
 
-    const rootCauseAnalysis = detalhe ? `${diag.resumo}\n\n${detalhe}` : diag.resumo;
+    const rootCauseAnalysis = `${detalhe ? `${diag.resumo}\n\n${detalhe}` : diag.resumo}\n\n${lentidao}`;
 
     return {
       summary,
@@ -245,6 +248,7 @@ Instruções específicas:
       planoMbps: planoMbps ?? null,
       resumo: d.resumo,
       achados: d.achados,
+      lentidao: d.lentidao,
       propostas: d.propostas.map((p) => ({ titulo: p.titulo, motivo: p.motivo, tradeoff: p.tradeoff })),
     };
   }

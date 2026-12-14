@@ -7,6 +7,7 @@ import { OpticalGauge } from "@/components/cpe/optical-gauge";
 import { OnuBridgeCard } from "@/components/cpe/onu-bridge-card";
 import { WifiManager } from "@/components/cpe/wifi-manager";
 import { LanDevices } from "@/components/cpe/lan-devices";
+import { LentidaoCard } from "@/components/cpe/lentidao-card";
 import { NetworkDiagnostics } from "@/components/cpe/network-diagnostics";
 import { ClienteCard } from "@/components/cpe/cliente-card";
 import { CpeDevice, AiDiagnosticResult } from "@citacs/shared";
@@ -364,6 +365,9 @@ export default function CpeDetailsPage({ params }: { params: Promise<{ id: strin
                 onUpdated={loadCpe}
               />
             </div>
+
+            {/* Lentidão: link ou Wi-Fi? */}
+            <LentidaoCard cpeId={currentCpe.id} />
 
             {/* Dispositivos Conectados na LAN (Wi-Fi e Cabo) */}
             <LanDevices hosts={currentCpe.hosts} />

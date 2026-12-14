@@ -140,7 +140,8 @@ const TR181_RADIO_RE = /^Device\.WiFi\.Radio\.(\d+)\.(Channel|OperatingFrequency
  * OperatingFrequencyBand, Standard "a/ac"); senão do canal (> 14 ⇒ 5 GHz).
  * Com várias redes na mesma banda (rede de convidado), a de menor índice é a principal.
  */
-export function indicesWifi(p: Params): { idx24: string | null; idx5: string | null } {
+/** Banda de cada rede Wi-Fi pelo índice (WLANConfiguration.{i} ou WiFi.SSID.{i}), só das que têm SSID. */
+export function bandasWifi(p: Params): Array<[string, '2.4GHz' | '5GHz']> {
   const redes: Record<string, Record<string, string>> = {};
   for (const nome of Object.keys(p || {})) {
     const m = nome.match(WLAN_RE) || nome.match(TR181_SSID_RE) || nome.match(TR181_RADIO_RE);
@@ -154,12 +155,17 @@ export function indicesWifi(p: Params): { idx24: string | null; idx5: string | n
     // Canal 0 = automático ainda não reportado. "ax" existe nas duas bandas, então não conta.
     return /a(?!x)/i.test(v.Standard || '') && !/[bg]/i.test(v.Standard || '');
   };
-  const comSsid = Object.entries(redes)
+  return Object.entries(redes)
     .filter(([, v]) => v.SSID)
-    .sort((a, b) => Number(a[0]) - Number(b[0]));
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([idx, v]) => [idx, ehCinco(v) ? '5GHz' : '2.4GHz']);
+}
+
+export function indicesWifi(p: Params): { idx24: string | null; idx5: string | null } {
+  const bandas = bandasWifi(p);
   return {
-    idx24: comSsid.find(([, v]) => !ehCinco(v))?.[0] ?? null,
-    idx5: comSsid.find(([, v]) => ehCinco(v))?.[0] ?? null,
+    idx24: bandas.find(([, b]) => b === '2.4GHz')?.[0] ?? null,
+    idx5: bandas.find(([, b]) => b === '5GHz')?.[0] ?? null,
   };
 }
 

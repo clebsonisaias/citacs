@@ -34,6 +34,11 @@ export class CpeController {
     return this.cpeService.auditarComodatosFantasma();
   }
 
+  @Get(':id/lentidao')
+  async obterVereditoLentidao(@Param('id') id: string) {
+    return this.cpeService.vereditoLentidao(id);
+  }
+
   @Get(':id/diagnostics/linha')
   async obterDiagnosticoLinha(@Param('id') id: string) {
     return this.cpeService.obterDiagnosticoLinhaTr143(id);
