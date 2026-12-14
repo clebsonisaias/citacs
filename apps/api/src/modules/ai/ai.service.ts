@@ -13,12 +13,13 @@ import { SgpService } from '../sgp/sgp.service';
 import { filtrar, motivoFalhaIa, paraIa } from './copilot-util';
 import type { OnuBridgeTelemetry } from '@citacs/shared';
 
-/** Causa da queda (só offline) e sentido da perda óptica (só online), a partir da ONU lida no SGP. */
+/** Causa da queda (só offline), sentido da perda óptica (só online) e quedas repetidas, a partir da ONU lida no SGP. */
 function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean) {
   if (!onu) return {};
+  const quedasRepetidas = onu.quedasRecentes?.veredito ?? undefined;
   return online
-    ? { optica: onu.analiseOptica ?? undefined }
-    : { causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null } };
+    ? { optica: onu.analiseOptica ?? undefined, quedasRepetidas }
+    : { causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null }, quedasRepetidas };
 }
 
 /** Ferramentas do chat. Só leitura: a IA não tem como reiniciar, resetar nem mudar Wi-Fi. */

@@ -64,7 +64,8 @@ export interface OpcoesDiagnostico {
     diagnostico: string;
     acao: string;
     levar: string;
-  };
+  };  /** Quedas isoladas repetidas desta ONU, do histórico do ACS (ver sgp/quedas-repetidas.ts). */
+  quedasRepetidas?: { diagnostico: string; acao: string; evitar: string; causa: string } | null;
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -211,6 +212,17 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
       evitar: optica.sentido === 'so_subida'
         ? 'Mandar equipe de fusão: a fibra está boa na descida.'
         : 'Trocar a ONU antes de medir a fibra.',
+    });
+  }
+
+  const qr = o.quedasRepetidas;
+  if (qr) {
+    achados.push({
+      camada: qr.causa === 'energia' ? 'wan' : 'fibra', gravidade: 'media',
+      mensagem: qr.diagnostico,
+      evidencia: ['histórico de quedas da ONU no ACS, comparado com os vizinhos da mesma PON'],
+      proximoTeste: qr.acao,
+      evitar: qr.evitar,
     });
   }
 

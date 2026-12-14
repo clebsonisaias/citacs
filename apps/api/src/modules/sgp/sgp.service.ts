@@ -13,6 +13,7 @@ import { CausaQuedaOnu, OnuBridgeTelemetry } from '@citacs/shared';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { classificarCausaQueda, extrairHoraQueda, extrairMotivoQueda } from './causa-queda';
 import { analisarSentidoOptico } from './sentido-optico';
+import { HistoricoQuedasService } from './historico-quedas.service';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
 
 const CACHE_MS = 10 * 60_000;
@@ -40,6 +41,8 @@ export class SgpService {
   private onusCache: { em: number; dados: any[] } | null = null;
   // Causa da última queda por ONU (id do SGP). Só ONUs caídas são consultadas.
   private readonly causaCache = new Map<string, { em: number; valor: CausaQuedaInfo }>();
+
+  constructor(private readonly historico: HistoricoQuedasService) {}
 
   get configurado() {
     return !!(this.app && this.token);
@@ -354,6 +357,22 @@ export class SgpService {
             if (durM) tempoOnline = durM[1].trim();
             ultimoMotivoQueda = extrairMotivoQueda(text);
             causaQueda = classificarCausaQueda(ultimoMotivoQueda);
+            // A OLT só guarda a última queda: anota no histórico para ver se o cliente cai sempre.
+            const horaQueda = extrairHoraQueda(text);
+            if (horaQueda) {
+              await this.historico.registrar({
+                onuId: onu.id,
+                quandoOlt: horaQueda,
+                causa: causaQueda,
+                motivo: ultimoMotivoQueda,
+                olt: onu.olt_name,
+                slot: onu.slot,
+                pon: onu.pon,
+                cto: onu.cto,
+                login: onu.service_login || opts.login,
+                cliente: onu.service_cliente,
+              });
+            }
           }
         } catch (e) {
           this.logger.debug(`infoOnu detalhado falhou (usando valores do SGP): ${(e as Error).message}`);
@@ -386,6 +405,7 @@ export class SgpService {
         ultimoMotivoQueda,
         causaQueda,
         analiseOptica: analisarSentidoOptico({ rx: sinalRxDbm, oltRx: sinalOltRxDbm, tx: sinalTxDbm }),
+        quedasRecentes: onu.id != null ? await this.historico.resumoDaOnu(onu.id) : null,
         atualizadoEm: onu.info_date || new Date().toISOString(),
       };
     } catch (e) {

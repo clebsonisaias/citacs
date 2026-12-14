@@ -97,7 +97,27 @@ export interface OnuBridgeTelemetry {
   causaQueda?: CausaQuedaOnu | null;
   /** Em qual sentido da fibra está a perda (Rx da ONU × Rx na OLT) e o que levar em campo. */
   analiseOptica?: AnaliseSentidoOptico | null;
+  /** Quedas desta ONU nos últimos dias, guardadas pelo ACS (a OLT só informa a última). */
+  quedasRecentes?: ResumoQuedasOnu | null;
   atualizadoEm?: string | null;
+}
+
+export interface ResumoQuedasOnu {
+  janelaDias: number;
+  total: number;
+  /** Quedas em que nenhum vizinho da mesma PON caiu perto do mesmo horário. */
+  isoladas: number;
+  energiaIsoladas: number;
+  fibraIsoladas: number;
+  ultimaEm: string | null;
+  /** Quedas isoladas o bastante para indicar problema na casa do cliente. */
+  repetida: boolean;
+  veredito: {
+    causa: 'energia' | 'fibra' | 'mista' | 'desconhecida';
+    diagnostico: string;
+    acao: string;
+    evitar: string;
+  } | null;
 }
 
 /**

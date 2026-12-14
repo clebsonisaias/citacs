@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { CausaQuedaInfo, SgpService } from '../sgp/sgp.service';
+import { HistoricoQuedasService } from '../sgp/historico-quedas.service';
 import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
 import { analisarSentidoOptico, leituraDoSgp, ponsComDefeitoDeModulo } from '../sgp/sentido-optico';
 import { 
@@ -18,6 +19,7 @@ export class CpeService {
   constructor(
     private readonly genieacsService: GenieacsService,
     private readonly sgpService: SgpService,
+    private readonly historicoQuedas: HistoricoQuedasService,
   ) {}
 
   async listCpes(search?: string): Promise<CpeDevice[]> {
@@ -258,7 +260,39 @@ export class CpeService {
       alertas.push({ ...base, id: `sgp-onu-${o.id}`, tipo, severidade, diagnostico, acaoSugerida, levarEmCampo });
     }
 
-    // 5. Avalia CPEs do ACS (Wi-Fi e saturação)
+    // 5. Quedas repetidas de um cliente só (a OLT só guarda a última; o histórico é do ACS)
+    const repetidas = await this.historicoQuedas.onusComQuedasRepetidas();
+    const onuPorId = new Map(onusSgp.map((o: any) => [String(o.id), o]));
+    for (const r of repetidas) {
+      const v = r.resumo.veredito!;
+      const o: any = onuPorId.get(r.onuId) ?? {};
+      const nome = o.service_cliente || r.cliente || 'Assinante';
+      alertas.push({
+        id: `quedas-${r.onuId}`,
+        tipo: 'quedas_frequentes',
+        severidade: r.resumo.isoladas >= 6 ? 'alta' : 'media',
+        clienteNome: nome,
+        login: o.service_login || r.login || '-',
+        contrato: o.service_contrato || o.contrato,
+        equipamento: `${o.type || 'ONU'} (${o.phy_addr || r.onuId})`,
+        sinalRxDbm: o.info_rx ? parseFloat(o.info_rx) : null,
+        sinalOltRxDbm: o.info_olt_rx ? parseFloat(o.info_olt_rx) : null,
+        oltNome: o.olt_name ?? r.olt ?? undefined,
+        slot: o.slot ?? r.slot ?? undefined,
+        pon: o.pon ?? r.pon ?? undefined,
+        cto: o.cto ?? r.cto ?? undefined,
+        ctoPorta: o.ctoport,
+        diagnostico: v.diagnostico,
+        acaoSugerida: v.acao,
+        levarEmCampo: v.causa === 'energia' ? `Fonte reserva da ONU. ${v.evitar}` : v.causa === 'fibra' ? `Kit de limpeza e conectores de campo. ${v.evitar}` : v.evitar,
+        mensagemClienteSugerida: v.causa === 'energia'
+          ? `Olá ${nome}! Vimos que o seu equipamento de internet desligou algumas vezes nos últimos dias por falta de energia, só na sua casa. Ele está ligado numa extensão ou filtro de linha? Se puder, ligue direto na tomada. Se continuar, trocamos a fonte sem custo.`
+          : `Olá ${nome}! Vimos que a sua conexão caiu algumas vezes nos últimos dias. Vamos agendar uma revisão rápida dos conectores, sem custo, para deixar tudo estável.`,
+        identificadoEm: r.resumo.ultimaEm || agora,
+      });
+    }
+
+    // 6. Avalia CPEs do ACS (Wi-Fi e saturação)
     for (const c of cpes) {
       if (c.wifi && c.wifi.length > 0) {
         for (const w of c.wifi) {

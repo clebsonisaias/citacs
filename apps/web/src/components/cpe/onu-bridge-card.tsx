@@ -226,6 +226,33 @@ export function OnuBridgeCard({ cpeId, routerOpticalRx, routerModel }: OnuBridge
             </div>
           )}
 
+          {/* Quedas repetidas só deste cliente (histórico do ACS) */}
+          {data.quedasRecentes && data.quedasRecentes.total > 0 && (
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                data.quedasRecentes.veredito ? "bg-yellow-500/10 border-yellow-500/20" : "bg-secondary/30 border-border"
+              }`}
+            >
+              <p className="font-semibold text-foreground">
+                {data.quedasRecentes.total} queda(s) nos últimos {data.quedasRecentes.janelaDias} dias
+                {data.quedasRecentes.isoladas ? `, ${data.quedasRecentes.isoladas} só deste cliente` : ""}
+              </p>
+              {data.quedasRecentes.veredito && (
+                <>
+                  <p className="text-zinc-300 leading-relaxed">{data.quedasRecentes.veredito.diagnostico}</p>
+                  <p className="text-zinc-300 leading-relaxed">
+                    <span className="font-semibold text-foreground">Ação: </span>
+                    {data.quedasRecentes.veredito.acao}
+                  </p>
+                  <p className="text-zinc-300 leading-relaxed">
+                    <span className="font-semibold text-foreground">Evitar: </span>
+                    {data.quedasRecentes.veredito.evitar}
+                  </p>
+                </>
+              )}
+            </div>
+          )}
+
           {/* Dados Físicos da Fibra & OLT */}
           <div className="space-y-2 text-xs pt-2 border-t border-border/40 font-mono">
             {data.oltNome && (

@@ -235,6 +235,9 @@ export default function RadarPage() {
                 } else if (alerta.tipo === "wifi_poluido") {
                   badgeColor = "bg-violet-500/10 border-violet-500/20 text-violet-300";
                   badgeLabel = "Interferência Wi-Fi";
+                } else if (alerta.tipo === "quedas_frequentes") {
+                  badgeColor = "bg-yellow-500/10 border-yellow-500/20 text-yellow-300";
+                  badgeLabel = "Quedas repetidas (só este cliente)";
                 } else if (alerta.tipo === "modulo_pon") {
                   badgeColor = "bg-orange-500/10 border-orange-500/20 text-orange-300";
                   badgeLabel = "Módulo da PON na OLT";
