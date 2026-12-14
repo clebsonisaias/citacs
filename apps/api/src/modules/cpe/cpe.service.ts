@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { CausaQuedaInfo, SgpService } from '../sgp/sgp.service';
 import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
+import { analisarSentidoOptico, leituraDoSgp, ponsComDefeitoDeModulo } from '../sgp/sentido-optico';
 import { 
   AlertaRadarPreditivo, 
   CpeDevice, 
@@ -150,75 +151,114 @@ export class CpeService {
     const alertas: AlertaRadarPreditivo[] = [];
     const agora = new Date().toISOString();
 
-    // 1. Mapeia CTOs atenuadas para detecção de cluster
+    // 1. Sentido da perda de cada ONU (Rx da ONU × Rx na OLT)
+    const avaliadas = onusSgp.map((o: any) => ({
+      o,
+      analise: analisarSentidoOptico(leituraDoSgp(o)),
+      chavePon: `${o.olt_name || 'OLT'}__${o.slot ?? 0}__${o.pon ?? 0}`,
+    }));
+
+    // 2. Mapeia CTOs atenuadas (descida ruim) para detecção de cluster
     const ctoContagem = new Map<string, number>();
-    for (const o of onusSgp) {
-      const rx = o.info_rx ? parseFloat(o.info_rx) : null;
-      if (rx !== null && rx < -25.0 && o.cto) {
+    for (const { o, analise } of avaliadas) {
+      if ((analise.sentido === 'ambos' || analise.sentido === 'so_descida') && o.cto) {
         ctoContagem.set(o.cto, (ctoContagem.get(o.cto) || 0) + 1);
       }
     }
 
-    // 2. Avalia ONUs do SGP
-    for (const o of onusSgp) {
+    // 3. PON inteira com a perda no mesmo sentido: o defeito é o módulo da PON na OLT, não as casas.
+    const ponsModulo = new Map(ponsComDefeitoDeModulo(avaliadas).map((p) => [p.chavePon, p]));
+    for (const p of ponsModulo.values()) {
+      const ex = avaliadas.find((x) => x.chavePon === p.chavePon)!.o;
+      const subida = p.sentido === 'so_subida';
+      alertas.push({
+        id: `pon-modulo-${p.chavePon}`,
+        tipo: 'modulo_pon',
+        severidade: 'alta',
+        clienteNome: `PON ${ex.slot ?? 0}/${ex.pon ?? 0} (${p.afetadas} de ${p.medidas} clientes)`,
+        login: '-',
+        equipamento: `Módulo da PON na OLT ${ex.olt_name || '-'}`,
+        oltNome: ex.olt_name,
+        slot: ex.slot,
+        pon: ex.pon,
+        sentidoOptico: p.sentido,
+        diagnostico: subida
+          ? `${p.afetadas} de ${p.medidas} ONUs desta PON chegam fracas na OLT (subida) com a descida boa. Tantas ONUs com o laser gasto ao mesmo tempo é improvável: o receptor do módulo da PON na OLT está perdendo sensibilidade.`
+          : `${p.afetadas} de ${p.medidas} ONUs desta PON recebem pouco sinal (descida) com a subida boa. O transmissor do módulo da PON na OLT está fraco.`,
+        acaoSugerida: 'Medir a potência na saída da PON na OLT e trocar o módulo (SFP) da porta antes de abrir OS nas casas dos clientes.',
+        levarEmCampo: 'Módulo SFP GPON reserva e power meter para a OLT. Não enviar técnicos às casas.',
+        mensagemClienteSugerida: '',
+        identificadoEm: agora,
+      });
+    }
+
+    // 4. Avalia ONUs do SGP
+    for (const { o, analise, chavePon } of avaliadas) {
+      if (analise.sentido === 'ok' || analise.sentido === 'sem_dados') continue;
+      // Já coberta pelo alerta do módulo da PON.
+      if (ponsModulo.get(chavePon)?.sentido === analise.sentido) continue;
+
       const rx = o.info_rx ? parseFloat(o.info_rx) : null;
       const tx = o.info_tx ? parseFloat(o.info_tx) : null;
       const oltRx = o.info_olt_rx ? parseFloat(o.info_olt_rx) : null;
+      const nome = o.service_cliente || 'Assinante';
+      const msgCliente = `Olá ${nome}, identificamos preventivamente uma pequena oscilação no nível de sinal da fibra que atende seu endereço. Nossa equipe de engenharia já agendou uma verificação sem qualquer custo para garantir que sua internet continue 100% estável.`;
+      const base = {
+        clienteNome: nome,
+        login: o.service_login || o.login || '-',
+        contrato: o.service_contrato || o.contrato,
+        equipamento: `${o.type || 'ONU'} (${o.phy_addr || 'SN'})`,
+        sinalRxDbm: rx,
+        sinalTxDbm: tx,
+        sinalOltRxDbm: oltRx,
+        oltNome: o.olt_name,
+        slot: o.slot,
+        pon: o.pon,
+        cto: o.cto,
+        ctoPorta: o.ctoport,
+        sentidoOptico: analise.sentido,
+        mensagemClienteSugerida: msgCliente,
+        identificadoEm: o.info_date || agora,
+      };
 
-      if (rx === null) continue;
-
-      if (rx < -25.0) {
-        const isCritico = rx < -27.0;
-        const totalNaMesmaCto = o.cto ? (ctoContagem.get(o.cto) || 0) : 1;
-        const isCluster = totalNaMesmaCto >= 2;
-
-        let tipo: TipoAlertaRadar = isCritico ? 'fibra_critica' : 'fibra_atencao';
-        if (isCluster) tipo = 'cluster_cto';
-
-        const severidade = isCritico ? 'critica' : isCluster ? 'alta' : 'media';
-
-        let diagnostico = '';
-        let acaoSugerida = '';
-
-        if (isCluster) {
-          diagnostico = `Múltiplos clientes (${totalNaMesmaCto}) atenuados na mesma caixa (${o.cto}). Provável problema no splitter óptico ou cabo de distribuição primário.`;
-          acaoSugerida = `Enviar equipe para auditar a CTO ${o.cto} e medir a potência de entrada no splitter antes de mexer nas residências dos clientes.`;
-        } else if (isCritico) {
-          diagnostico = `Atenuação óptica severa (${rx.toFixed(2)} dBm) isolada na residência. Alto risco de perda de sinal (LOS) e desconexão iminente.`;
-          acaoSugerida = `Revisar drop de fibra do assinante, conector óptico na CTO ${o.cto || '-'} (porta ${o.ctoport || '-'}) ou fusão no PTO.`;
-        } else {
-          diagnostico = `Atenuação preventiva (${rx.toFixed(2)} dBm). A conexão opera, mas com margem de segurança reduzida para chuvas ou oscilação térmica.`;
-          acaoSugerida = `Agendar limpeza de conector óptico ou inspeção do conector mecânico antes do cliente relatar lentidão.`;
-        }
-
-        const nome = o.service_cliente || 'Assinante';
-        const msgCliente = `Olá ${nome}, identificamos preventivamente uma pequena oscilação no nível de sinal da fibra que atende seu endereço. Nossa equipe de engenharia já agendou uma verificação sem qualquer custo para garantir que sua internet continue 100% estável.`;
-
+      if (analise.sentido === 'so_subida') {
         alertas.push({
+          ...base,
           id: `sgp-onu-${o.id}`,
-          tipo,
-          severidade,
-          clienteNome: nome,
-          login: o.service_login || o.login || '-',
-          contrato: o.service_contrato || o.contrato,
-          equipamento: `${o.type || 'ONU'} (${o.phy_addr || 'SN'})`,
-          sinalRxDbm: rx,
-          sinalTxDbm: tx,
-          sinalOltRxDbm: oltRx,
-          oltNome: o.olt_name,
-          slot: o.slot,
-          pon: o.pon,
-          cto: o.cto,
-          ctoPorta: o.ctoport,
-          diagnostico,
-          acaoSugerida,
-          mensagemClienteSugerida: msgCliente,
-          identificadoEm: o.info_date || agora,
+          tipo: 'subida_fraca',
+          severidade: analise.gravidade === 'critica' ? 'critica' : 'alta',
+          diagnostico: analise.diagnostico,
+          acaoSugerida: analise.acao,
+          levarEmCampo: analise.levar,
         });
+        continue;
       }
+
+      // Descida ruim (só ela ou os dois sentidos)
+      const isCritico = analise.gravidade === 'critica';
+      const totalNaMesmaCto = o.cto ? (ctoContagem.get(o.cto) || 0) : 1;
+      const isCluster = totalNaMesmaCto >= 2;
+
+      let tipo: TipoAlertaRadar = isCritico ? 'fibra_critica' : 'fibra_atencao';
+      if (isCluster) tipo = 'cluster_cto';
+      const severidade = isCritico ? 'critica' : isCluster ? 'alta' : 'media';
+
+      let diagnostico = analise.diagnostico;
+      let acaoSugerida = analise.acao;
+      let levarEmCampo = analise.levar;
+
+      if (isCluster) {
+        diagnostico = `Múltiplos clientes (${totalNaMesmaCto}) atenuados na mesma caixa (${o.cto}). Provável problema no splitter óptico ou cabo de distribuição primário. ${analise.diagnostico}`;
+        acaoSugerida = `Enviar equipe para auditar a CTO ${o.cto} e medir a potência de entrada no splitter antes de mexer nas residências dos clientes.`;
+        levarEmCampo = 'Power meter, splitter reserva e kit de fusão para a CTO.';
+      } else if (o.cto || o.ctoport) {
+        acaoSugerida = `${analise.acao} CTO ${o.cto || '-'} (porta ${o.ctoport || '-'}).`;
+      }
+
+      alertas.push({ ...base, id: `sgp-onu-${o.id}`, tipo, severidade, diagnostico, acaoSugerida, levarEmCampo });
     }
 
-    // 3. Avalia CPEs do ACS (Wi-Fi e saturação)
+    // 5. Avalia CPEs do ACS (Wi-Fi e saturação)
     for (const c of cpes) {
       if (c.wifi && c.wifi.length > 0) {
         for (const w of c.wifi) {

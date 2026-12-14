@@ -11,6 +11,15 @@ import { diagnosticar } from '../genieacs/diagnostico';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { SgpService } from '../sgp/sgp.service';
 import { filtrar, motivoFalhaIa, paraIa } from './copilot-util';
+import type { OnuBridgeTelemetry } from '@citacs/shared';
+
+/** Causa da queda (só offline) e sentido da perda óptica (só online), a partir da ONU lida no SGP. */
+function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean) {
+  if (!onu) return {};
+  return online
+    ? { optica: onu.analiseOptica ?? undefined }
+    : { causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null } };
+}
 
 /** Ferramentas do chat. Só leitura: a IA não tem como reiniciar, resetar nem mudar Wi-Fi. */
 const FERRAMENTAS: OpenAI.ChatCompletionTool[] = [
@@ -101,8 +110,9 @@ export class AiService {
    */
   async diagnoseCpe(cpe: CpeDevice, params: Record<string, string>, tenantId?: string, planoMbps?: number): Promise<AiDiagnosticResult> {
     // Offline: a OLT diz se a ONU caiu por energia (Dying Gasp) ou fibra (LOS).
-    const causaQueda = cpe.online ? null : await this.sgp.causaQuedaDoCliente(cpe.pppoeUsername);
-    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, causaQueda: causaQueda ?? undefined });
+    // Online: o sinal nos dois sentidos diz se a perda é na fibra ou no laser da ONU.
+    const onu = await this.sgp.leituraOnuDoCliente(cpe.pppoeUsername);
+    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, ...dadosDaOnu(onu, cpe.online) });
     const issues = diag.achados.map((a) => `[${a.camada}] ${a.mensagem}`);
     const gravs = new Set(diag.achados.map((a) => a.gravidade));
     const severity: AiDiagnosticResult['severity'] =
@@ -215,12 +225,12 @@ Instruções específicas:
     const found = await this.genieacs.getDeviceComParams(String(id).slice(0, 200));
     if (!found) return { erro: 'Roteador não encontrado no ACS.' };
     const planoMbps = await this.sgp.planoMbpsDoCpe(found.cpe);
-    const causaQueda = found.cpe.online ? null : await this.sgp.causaQuedaDoCliente(found.cpe.pppoeUsername);
+    const onu = await this.sgp.leituraOnuDoCliente(found.cpe.pppoeUsername);
     const d = diagnosticar(found.params, {
       online: found.cpe.online,
       ultimoInform: found.cpe.lastInform,
       planoMbps,
-      causaQueda: causaQueda ?? undefined,
+      ...dadosDaOnu(onu, found.cpe.online),
     });
     return {
       id: found.cpe.id,

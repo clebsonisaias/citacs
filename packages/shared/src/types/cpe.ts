@@ -95,7 +95,28 @@ export interface OnuBridgeTelemetry {
   ultimoMotivoQueda?: string | null;
   /** Causa classificada a partir de ultimoMotivoQueda (energia = Dying Gasp, fibra = LOS). */
   causaQueda?: CausaQuedaOnu | null;
+  /** Em qual sentido da fibra está a perda (Rx da ONU × Rx na OLT) e o que levar em campo. */
+  analiseOptica?: AnaliseSentidoOptico | null;
   atualizadoEm?: string | null;
+}
+
+/**
+ * Sentido da perda óptica.
+ * ambos: caminho da fibra (drop, conector, CTO).
+ * so_subida: só o Rx na OLT ruim (laser da ONU fraco).
+ * so_descida: só o Rx da ONU ruim (dobra/curva no drop).
+ */
+export type SentidoOptico = 'ok' | 'ambos' | 'so_subida' | 'so_descida' | 'sem_dados';
+
+export interface AnaliseSentidoOptico {
+  sentido: SentidoOptico;
+  /** true quando os dois sentidos foram medidos; sem isso, "só um sentido" é palpite. */
+  comparado: boolean;
+  gravidade: 'critica' | 'alta' | null;
+  diagnostico: string;
+  acao: string;
+  /** O que o técnico deve levar (ex.: ONU reserva x máquina de fusão). */
+  levar: string;
 }
 
 export type CpeCommandType =
@@ -111,7 +132,11 @@ export type TipoAlertaRadar =
   | 'fibra_atencao'
   | 'cluster_cto'
   | 'wifi_poluido'
-  | 'quedas_frequentes';
+  | 'quedas_frequentes'
+  /** Só a subida ruim (Rx na OLT): laser da ONU fraco. */
+  | 'subida_fraca'
+  /** Muitas ONUs da mesma PON com a perda no mesmo sentido: módulo da PON na OLT. */
+  | 'modulo_pon';
 
 export interface AlertaRadarPreditivo {
   id: string;
@@ -130,6 +155,9 @@ export interface AlertaRadarPreditivo {
   pon?: number;
   cto?: string;
   ctoPorta?: number;
+  sentidoOptico?: SentidoOptico;
+  /** O que o técnico deve levar para esta visita. */
+  levarEmCampo?: string;
   diagnostico: string;
   acaoSugerida: string;
   mensagemClienteSugerida: string;

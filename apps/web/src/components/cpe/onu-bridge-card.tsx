@@ -198,6 +198,34 @@ export function OnuBridgeCard({ cpeId, routerOpticalRx, routerModel }: OnuBridge
             </div>
           )}
 
+          {/* Sentido da perda: o que levar em campo */}
+          {data.analiseOptica && data.analiseOptica.sentido !== "ok" && data.analiseOptica.sentido !== "sem_dados" && (
+            <div
+              className={`p-3 rounded-xl border text-xs space-y-1.5 ${
+                data.analiseOptica.gravidade === "critica"
+                  ? "bg-rose-500/10 border-rose-500/20"
+                  : "bg-amber-500/10 border-amber-500/20"
+              }`}
+            >
+              <p className="font-semibold text-foreground">
+                {data.analiseOptica.sentido === "ambos"
+                  ? "Perda nos dois sentidos: problema na fibra"
+                  : data.analiseOptica.sentido === "so_subida"
+                    ? "Perda só na subida: laser da ONU"
+                    : "Perda só na descida: dobra no drop"}
+              </p>
+              <p className="text-zinc-300 leading-relaxed">{data.analiseOptica.diagnostico}</p>
+              <p className="text-zinc-300 leading-relaxed">
+                <span className="font-semibold text-foreground">Ação: </span>
+                {data.analiseOptica.acao}
+              </p>
+              <p className="text-zinc-300 leading-relaxed">
+                <span className="font-semibold text-foreground">Levar: </span>
+                {data.analiseOptica.levar}
+              </p>
+            </div>
+          )}
+
           {/* Dados Físicos da Fibra & OLT */}
           <div className="space-y-2 text-xs pt-2 border-t border-border/40 font-mono">
             {data.oltNome && (

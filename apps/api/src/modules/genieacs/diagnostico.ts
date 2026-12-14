@@ -54,6 +54,17 @@ export interface OpcoesDiagnostico {
    * energia = Dying Gasp (ONU avisou antes de apagar); fibra = LOS (sumiu sem aviso).
    */
   causaQueda?: { causa: 'energia' | 'fibra' | 'manual' | 'desconhecida'; motivo?: string | null };
+  /**
+   * Sinal da ONU nos dois sentidos, lido da OLT pelo SGP (Rx da ONU × Rx na OLT).
+   * Quando vem, substitui a leitura de Rx do TR-069 porque diz também o que levar em campo.
+   */
+  optica?: {
+    sentido: 'ok' | 'ambos' | 'so_subida' | 'so_descida' | 'sem_dados';
+    gravidade: 'critica' | 'alta' | null;
+    diagnostico: string;
+    acao: string;
+    levar: string;
+  };
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -190,8 +201,23 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
     }
   }
 
+  const optica = o.online ? o.optica : undefined;
+  if (optica && optica.sentido !== 'ok' && optica.sentido !== 'sem_dados') {
+    achados.push({
+      camada: 'fibra', gravidade: optica.gravidade === 'critica' ? 'alta' : 'media',
+      mensagem: optica.diagnostico,
+      evidencia: ['sinal da ONU lido da OLT (SGP)', `levar: ${optica.levar}`],
+      proximoTeste: optica.acao,
+      evitar: optica.sentido === 'so_subida'
+        ? 'Mandar equipe de fusão: a fibra está boa na descida.'
+        : 'Trocar a ONU antes de medir a fibra.',
+    });
+  }
+
   const rx = n.sinalRx;
-  if (rx != null && (rx < -24.5 || rx > -8)) {
+  // Com a leitura da OLT nos dois sentidos, o Rx do TR-069 só repetiria o mesmo achado.
+  const temOptica = !!optica && optica.sentido !== 'sem_dados';
+  if (!temOptica && rx != null && (rx < -24.5 || rx > -8)) {
     const critico = rx < -27;
     achados.push({
       camada: 'fibra', gravidade: critico ? 'alta' : 'media',

@@ -12,6 +12,7 @@ import {
 import { CausaQuedaOnu, OnuBridgeTelemetry } from '@citacs/shared';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { classificarCausaQueda, extrairHoraQueda, extrairMotivoQueda } from './causa-queda';
+import { analisarSentidoOptico } from './sentido-optico';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
 
 const CACHE_MS = 10 * 60_000;
@@ -85,15 +86,14 @@ export class SgpService {
   }
 
   /**
-   * Causa da última queda da ONU do cliente (pelo login PPPoE), para o diagnóstico de CPE offline.
+   * ONU do cliente (pelo login PPPoE) para o diagnóstico: causa da última queda e sentido da perda óptica.
    * Null quando o SGP não está configurado ou a ONU não foi achada.
    */
-  async causaQuedaDoCliente(login?: string | null): Promise<{ causa: CausaQuedaOnu; motivo: string | null } | null> {
+  async leituraOnuDoCliente(login?: string | null): Promise<OnuBridgeTelemetry | null> {
     if (!this.configurado || !login) return null;
     try {
       const onu = await this.onuBridgeDoCliente({ login });
-      if (!onu.encontrado) return null;
-      return { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null };
+      return onu.encontrado ? onu : null;
     } catch {
       return null;
     }
@@ -385,6 +385,7 @@ export class SgpService {
         tempoOnline,
         ultimoMotivoQueda,
         causaQueda,
+        analiseOptica: analisarSentidoOptico({ rx: sinalRxDbm, oltRx: sinalOltRxDbm, tx: sinalTxDbm }),
         atualizadoEm: onu.info_date || new Date().toISOString(),
       };
     } catch (e) {
