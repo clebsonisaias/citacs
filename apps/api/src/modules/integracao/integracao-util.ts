@@ -127,7 +127,13 @@ export function projetar(
     wifi?: Array<{ band: string; ssid: string; enabled: boolean; channel: number | 'auto'; connectedClientsCount?: number }>;
     wan?: Array<{ type: string; status: string; ipAddress?: string; uptimeSeconds?: number }>;
   },
-  diagnostico: { camadaProvavel: string | null; confianca: string | null; resumo: string; achados: Array<{ camada: string; gravidade: string; mensagem: string }> } | null,
+  diagnostico: {
+    camadaProvavel: string | null;
+    confianca: string | null;
+    resumo: string;
+    achados: Array<{ camada: string; gravidade: string; mensagem: string }>;
+    lentidao?: { origem: string; titulo: string; fraseCliente: string };
+  } | null,
 ) {
   return {
     id: cpe.id,
@@ -153,6 +159,10 @@ export function projetar(
           confianca: diagnostico.confianca,
           resumo: diagnostico.resumo,
           achados: diagnostico.achados.map((a) => ({ camada: a.camada, gravidade: a.gravidade, mensagem: a.mensagem })),
+          // Para o bot responder "minha internet está lenta" com a causa certa (link ou Wi-Fi).
+          lentidao: diagnostico.lentidao
+            ? { origem: diagnostico.lentidao.origem, titulo: diagnostico.lentidao.titulo, fraseCliente: diagnostico.lentidao.fraseCliente }
+            : null,
         }
       : null,
   };

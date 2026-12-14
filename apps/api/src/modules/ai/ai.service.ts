@@ -11,6 +11,24 @@ import { diagnosticar } from '../genieacs/diagnostico';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { SgpService } from '../sgp/sgp.service';
 import { filtrar, motivoFalhaIa, paraIa } from './copilot-util';
+import { serialGponHex } from '../sgp/sumido-acs';
+import type { OnuBridgeTelemetry } from '@citacs/shared';
+
+/** Causa da queda (só offline), sentido da perda óptica (só online) e quedas repetidas, a partir da ONU lida no SGP. */
+function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean, cpe: { serialNumber?: string }, pppoeAtivo: boolean | null) {
+  if (!onu) return {};
+  const quedasRepetidas = onu.quedasRecentes?.veredito ?? undefined;
+  if (online) return { optica: onu.analiseOptica ?? undefined, quedasRepetidas, saudeOnu: onu.saude };
+  const sn = serialGponHex(cpe.serialNumber);
+  return {
+    causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null },
+    quedasRepetidas,
+    // Roteador sem contato com a ONU ainda vista pela OLT: o defeito é o roteador.
+    onuOnlineNaOlt: /online/i.test(onu.status ?? '') && onu.sinalRxDbm != null && onu.sinalRxDbm > -38,
+    pppoeAtivo,
+    onuEhORoteador: !!sn && sn === serialGponHex(onu.serial),
+  };
+}
 
 /** Ferramentas do chat. Só leitura: a IA não tem como reiniciar, resetar nem mudar Wi-Fi. */
 const FERRAMENTAS: OpenAI.ChatCompletionTool[] = [
@@ -101,8 +119,17 @@ export class AiService {
    */
   async diagnoseCpe(cpe: CpeDevice, params: Record<string, string>, tenantId?: string, planoMbps?: number): Promise<AiDiagnosticResult> {
     // Offline: a OLT diz se a ONU caiu por energia (Dying Gasp) ou fibra (LOS).
-    const causaQueda = cpe.online ? null : await this.sgp.causaQuedaDoCliente(cpe.pppoeUsername);
-    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, causaQueda: causaQueda ?? undefined });
+    // Online: o sinal nos dois sentidos diz se a perda é na fibra ou no laser da ONU.
+    const onu = await this.sgp.leituraOnuDoCliente(cpe.pppoeUsername);
+    // Contrato do SGP: separa senha errada de bloqueio financeiro quando o PPPoE falha.
+    const cliente = (await this.sgp.clienteDoRoteador(cpe).catch(() => null))?.cliente ?? null;
+    const diag = diagnosticar(params, {
+      online: cpe.online,
+      ultimoInform: cpe.lastInform,
+      planoMbps,
+      contratoStatus: cliente?.status ?? null,
+      ...dadosDaOnu(onu, cpe.online, cpe, cliente?.online ?? null),
+    });
     const issues = diag.achados.map((a) => `[${a.camada}] ${a.mensagem}`);
     const gravs = new Set(diag.achados.map((a) => a.gravidade));
     const severity: AiDiagnosticResult['severity'] =
@@ -130,6 +157,8 @@ export class AiService {
     const detalhe = diag.achados
       .map((a) => `• [${a.camada}] ${a.mensagem}\n  Evidência: ${a.evidencia.join('; ')}\n  Próximo teste: ${a.proximoTeste}${a.evitar ? `\n  Evitar: ${a.evitar}` : ''}`)
       .join('\n');
+    const l = diag.lentidao;
+    const lentidao = `Se o cliente reclama de lentidão: ${l.titulo}. ${l.explicacao} O que fazer: ${l.oferecer}`;
 
     // Se o provedor (CITmax ou Netgo) for autorizado para OpenAI, enriquecemos com LLM
     const canUseOpenAi = this.isTenantAllowedForOpenAi(tenantId, cpe);
@@ -145,6 +174,7 @@ Analise a telemetria desta ONT e emita um laudo técnico conciso em português d
 - Wi-Fi Configurado: ${JSON.stringify(cpe.wifi)}
 - Diagnóstico por camadas (regras locais, já com evidência):
 ${detalhe || 'Nenhuma anomalia nos dados do ACS.'}
+- ${lentidao}
 
 Instruções específicas:
 1. Parta do diagnóstico por camadas acima; não contradiga a evidência nem invente medições que não estão aqui.
@@ -184,7 +214,7 @@ Instruções específicas:
         ? 'Dispositivo operando em parâmetros ideais de sinal óptico e conectividade.'
         : `Atenção requerida: ${issues.length} apontamento(s) de telemetria.`;
 
-    const rootCauseAnalysis = detalhe ? `${diag.resumo}\n\n${detalhe}` : diag.resumo;
+    const rootCauseAnalysis = `${detalhe ? `${diag.resumo}\n\n${detalhe}` : diag.resumo}\n\n${lentidao}`;
 
     return {
       summary,
@@ -215,12 +245,14 @@ Instruções específicas:
     const found = await this.genieacs.getDeviceComParams(String(id).slice(0, 200));
     if (!found) return { erro: 'Roteador não encontrado no ACS.' };
     const planoMbps = await this.sgp.planoMbpsDoCpe(found.cpe);
-    const causaQueda = found.cpe.online ? null : await this.sgp.causaQuedaDoCliente(found.cpe.pppoeUsername);
+    const onu = await this.sgp.leituraOnuDoCliente(found.cpe.pppoeUsername);
+    const cliente = (await this.sgp.clienteDoRoteador(found.cpe).catch(() => null))?.cliente ?? null;
     const d = diagnosticar(found.params, {
       online: found.cpe.online,
       ultimoInform: found.cpe.lastInform,
       planoMbps,
-      causaQueda: causaQueda ?? undefined,
+      contratoStatus: cliente?.status ?? null,
+      ...dadosDaOnu(onu, found.cpe.online, found.cpe, cliente?.online ?? null),
     });
     return {
       id: found.cpe.id,
@@ -230,6 +262,7 @@ Instruções específicas:
       planoMbps: planoMbps ?? null,
       resumo: d.resumo,
       achados: d.achados,
+      lentidao: d.lentidao,
       propostas: d.propostas.map((p) => ({ titulo: p.titulo, motivo: p.motivo, tradeoff: p.tradeoff })),
     };
   }

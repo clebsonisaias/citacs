@@ -12,6 +12,9 @@ import {
 import { CausaQuedaOnu, OnuBridgeTelemetry } from '@citacs/shared';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { classificarCausaQueda, extrairHoraQueda, extrairMotivoQueda } from './causa-queda';
+import { analisarSentidoOptico } from './sentido-optico';
+import { HistoricoQuedasService } from './historico-quedas.service';
+import { analisarSaudeOnu, extrairBias } from './saude-onu';
 import { ClienteSgp, extrairCliente, normalizarLogin, resolverVinculoCliente, ResultadoClienteRoteador } from './sgp-util';
 
 const CACHE_MS = 10 * 60_000;
@@ -39,6 +42,8 @@ export class SgpService {
   private onusCache: { em: number; dados: any[] } | null = null;
   // Causa da última queda por ONU (id do SGP). Só ONUs caídas são consultadas.
   private readonly causaCache = new Map<string, { em: number; valor: CausaQuedaInfo }>();
+
+  constructor(private readonly historico: HistoricoQuedasService) {}
 
   get configurado() {
     return !!(this.app && this.token);
@@ -85,15 +90,14 @@ export class SgpService {
   }
 
   /**
-   * Causa da última queda da ONU do cliente (pelo login PPPoE), para o diagnóstico de CPE offline.
+   * ONU do cliente (pelo login PPPoE) para o diagnóstico: causa da última queda e sentido da perda óptica.
    * Null quando o SGP não está configurado ou a ONU não foi achada.
    */
-  async causaQuedaDoCliente(login?: string | null): Promise<{ causa: CausaQuedaOnu; motivo: string | null } | null> {
+  async leituraOnuDoCliente(login?: string | null): Promise<OnuBridgeTelemetry | null> {
     if (!this.configurado || !login) return null;
     try {
       const onu = await this.onuBridgeDoCliente({ login });
-      if (!onu.encontrado) return null;
-      return { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null };
+      return onu.encontrado ? onu : null;
     } catch {
       return null;
     }
@@ -322,6 +326,7 @@ export class SgpService {
       let distanciaMetros: number | null = null;
       let temperaturaC: number | null = null;
       let voltagemV: number | null = null;
+      let biasMa: number | null = null;
       let tempoOnline: string | null = null;
       let ultimoMotivoQueda: string | null = null;
       let causaQueda: CausaQuedaOnu | null = null;
@@ -336,7 +341,7 @@ export class SgpService {
             const rxM = text.match(/Rx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
             const txM = text.match(/Tx optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
             const oltRxM = text.match(/OLT Rx ONT optical power\(dBm\)\s*:\s*(-?\d+\.?\d*)/i);
-            const tempM = text.match(/Temperature\(C\)\s*:\s*(\d+)/i);
+            const tempM = text.match(/Temperature\(C\)\s*:\s*(-?\d+)/i);
             const voltM = text.match(/Voltage\(V\)\s*:\s*([\d.]+)/i);
             const distM = text.match(/ONT distance\(m\)\s*:\s*(\d+)/i);
             const runM = text.match(/Run state\s*:\s*(\w+)/i);
@@ -348,12 +353,29 @@ export class SgpService {
             if (oltRxM) sinalOltRxDbm = parseFloat(oltRxM[1]);
             if (tempM) temperaturaC = parseInt(tempM[1], 10);
             if (voltM) voltagemV = parseFloat(voltM[1]);
+            biasMa = extrairBias(text);
             if (distM) distanciaMetros = parseInt(distM[1], 10);
             if (runM) status = runM[1].toLowerCase();
             if (snM) serialFormatado = snM[2].trim();
             if (durM) tempoOnline = durM[1].trim();
             ultimoMotivoQueda = extrairMotivoQueda(text);
             causaQueda = classificarCausaQueda(ultimoMotivoQueda);
+            // A OLT só guarda a última queda: anota no histórico para ver se o cliente cai sempre.
+            const horaQueda = extrairHoraQueda(text);
+            if (horaQueda) {
+              await this.historico.registrar({
+                onuId: onu.id,
+                quandoOlt: horaQueda,
+                causa: causaQueda,
+                motivo: ultimoMotivoQueda,
+                olt: onu.olt_name,
+                slot: onu.slot,
+                pon: onu.pon,
+                cto: onu.cto,
+                login: onu.service_login || opts.login,
+                cliente: onu.service_cliente,
+              });
+            }
           }
         } catch (e) {
           this.logger.debug(`infoOnu detalhado falhou (usando valores do SGP): ${(e as Error).message}`);
@@ -382,9 +404,13 @@ export class SgpService {
         distanciaMetros,
         temperaturaC,
         voltagemV,
+        biasMa,
+        saude: analisarSaudeOnu({ temperaturaC, voltagemV, biasMa, txDbm: sinalTxDbm }),
         tempoOnline,
         ultimoMotivoQueda,
         causaQueda,
+        analiseOptica: analisarSentidoOptico({ rx: sinalRxDbm, oltRx: sinalOltRxDbm, tx: sinalTxDbm }),
+        quedasRecentes: onu.id != null ? await this.historico.resumoDaOnu(onu.id) : null,
         atualizadoEm: onu.info_date || new Date().toISOString(),
       };
     } catch (e) {

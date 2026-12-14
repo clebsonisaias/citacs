@@ -91,11 +91,63 @@ export interface OnuBridgeTelemetry {
   distanciaMetros?: number | null;
   temperaturaC?: number | null;
   voltagemV?: number | null;
+  /** Corrente do laser em mA (sobe quando o laser envelhece). */
+  biasMa?: number | null;
+  /** Temperatura, tensão ou laser fora do normal. */
+  saude?: AchadoSaudeOnu[];
   tempoOnline?: string | null;
   ultimoMotivoQueda?: string | null;
   /** Causa classificada a partir de ultimoMotivoQueda (energia = Dying Gasp, fibra = LOS). */
   causaQueda?: CausaQuedaOnu | null;
+  /** Em qual sentido da fibra está a perda (Rx da ONU × Rx na OLT) e o que levar em campo. */
+  analiseOptica?: AnaliseSentidoOptico | null;
+  /** Quedas desta ONU nos últimos dias, guardadas pelo ACS (a OLT só informa a última). */
+  quedasRecentes?: ResumoQuedasOnu | null;
   atualizadoEm?: string | null;
+}
+
+export interface AchadoSaudeOnu {
+  tipo: 'temperatura' | 'tensao' | 'laser';
+  gravidade: 'critica' | 'alta';
+  diagnostico: string;
+  acao: string;
+}
+
+export interface ResumoQuedasOnu {
+  janelaDias: number;
+  total: number;
+  /** Quedas em que nenhum vizinho da mesma PON caiu perto do mesmo horário. */
+  isoladas: number;
+  energiaIsoladas: number;
+  fibraIsoladas: number;
+  ultimaEm: string | null;
+  /** Quedas isoladas o bastante para indicar problema na casa do cliente. */
+  repetida: boolean;
+  veredito: {
+    causa: 'energia' | 'fibra' | 'mista' | 'desconhecida';
+    diagnostico: string;
+    acao: string;
+    evitar: string;
+  } | null;
+}
+
+/**
+ * Sentido da perda óptica.
+ * ambos: caminho da fibra (drop, conector, CTO).
+ * so_subida: só o Rx na OLT ruim (laser da ONU fraco).
+ * so_descida: só o Rx da ONU ruim (dobra/curva no drop).
+ */
+export type SentidoOptico = 'ok' | 'ambos' | 'so_subida' | 'so_descida' | 'sem_dados';
+
+export interface AnaliseSentidoOptico {
+  sentido: SentidoOptico;
+  /** true quando os dois sentidos foram medidos; sem isso, "só um sentido" é palpite. */
+  comparado: boolean;
+  gravidade: 'critica' | 'alta' | null;
+  diagnostico: string;
+  acao: string;
+  /** O que o técnico deve levar (ex.: ONU reserva x máquina de fusão). */
+  levar: string;
 }
 
 export type CpeCommandType =
@@ -111,7 +163,13 @@ export type TipoAlertaRadar =
   | 'fibra_atencao'
   | 'cluster_cto'
   | 'wifi_poluido'
-  | 'quedas_frequentes';
+  | 'quedas_frequentes'
+  /** Só a subida ruim (Rx na OLT): laser da ONU fraco. */
+  | 'subida_fraca'
+  /** Muitas ONUs da mesma PON com a perda no mesmo sentido: módulo da PON na OLT. */
+  | 'modulo_pon'
+  /** ONU online na OLT, mas o roteador parou de falar com o ACS. */
+  | 'roteador_sem_acs';
 
 export interface AlertaRadarPreditivo {
   id: string;
@@ -130,6 +188,9 @@ export interface AlertaRadarPreditivo {
   pon?: number;
   cto?: string;
   ctoPorta?: number;
+  sentidoOptico?: SentidoOptico;
+  /** O que o técnico deve levar para esta visita. */
+  levarEmCampo?: string;
   diagnostico: string;
   acaoSugerida: string;
   mensagemClienteSugerida: string;
@@ -211,8 +272,10 @@ export interface ClienteIncidente {
  * FALHA_CTO: queda concentrada numa CTO (splitter, conector, ramal).
  * QUEDA_ENERGIA: a maioria caiu com Dying Gasp (falta de luz na região).
  * QUEDA_PON: sem causa conhecida suficiente para separar.
+ * FALHA_PORTA_PON: (quase) todas as ONUs da PON caíram: porta/SFP da OLT, DIO ou tronco antes do splitter primário.
+ * FALHA_OLT: todas as PONs da OLT caíram juntas: OLT ou POP.
  */
-export type TipoIncidenteFibra = 'ROMPIMENTO_CABO' | 'FALHA_CTO' | 'QUEDA_ENERGIA' | 'QUEDA_PON';
+export type TipoIncidenteFibra = 'ROMPIMENTO_CABO' | 'FALHA_CTO' | 'QUEDA_ENERGIA' | 'QUEDA_PON' | 'FALHA_PORTA_PON' | 'FALHA_OLT';
 
 export interface IncidenteFibra {
   id: string;
@@ -221,6 +284,8 @@ export interface IncidenteFibra {
   pon: number;
   ctosAfetadas: string[];
   totalClientesAfetados: number;
+  /** Todas as ONUs desta PON na lista do SGP (para ver se a PON caiu inteira). */
+  totalOnusNaPon?: number;
   clientes: ClienteIncidente[];
   tipo: TipoIncidenteFibra;
   /** Confiança (0–100) no tipo apontado. */

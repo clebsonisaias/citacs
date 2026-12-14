@@ -235,9 +235,26 @@ export default function RadarPage() {
                 } else if (alerta.tipo === "wifi_poluido") {
                   badgeColor = "bg-violet-500/10 border-violet-500/20 text-violet-300";
                   badgeLabel = "Interferência Wi-Fi";
+                } else if (alerta.tipo === "quedas_frequentes") {
+                  badgeColor = "bg-yellow-500/10 border-yellow-500/20 text-yellow-300";
+                  badgeLabel = "Quedas repetidas (só este cliente)";
+                } else if (alerta.tipo === "roteador_sem_acs") {
+                  badgeColor = "bg-teal-500/10 border-teal-500/20 text-teal-300";
+                  badgeLabel = "Fibra OK, roteador sem contato";
+                } else if (alerta.tipo === "modulo_pon") {
+                  badgeColor = "bg-orange-500/10 border-orange-500/20 text-orange-300";
+                  badgeLabel = "Módulo da PON na OLT";
                 }
+                const sentidoLabel =
+                  alerta.sentidoOptico === "so_subida"
+                    ? "Perda só na subida (laser da ONU)"
+                    : alerta.sentidoOptico === "so_descida"
+                      ? "Perda só na descida (dobra no drop)"
+                      : alerta.sentidoOptico === "ambos"
+                        ? "Perda nos dois sentidos (fibra)"
+                        : null;
 
-                const textoOs = `[ORDEM DE SERVIÇO PREVENTIVA NOC]\nCliente: ${alerta.clienteNome} (Login: ${alerta.login})\nEquipamento: ${alerta.equipamento}\nOLT: ${alerta.oltNome || "-"} | Slot/PON: ${alerta.slot ?? "-"}/${alerta.pon ?? "-"}\nCTO: ${alerta.cto || "-"} (Porta: ${alerta.ctoPorta || "-"})\nSinal Óptico Medido: ${alerta.sinalRxDbm ? alerta.sinalRxDbm + " dBm" : "-"}\nDiagnóstico: ${alerta.diagnostico}\nAção em Campo: ${alerta.acaoSugerida}`;
+                const textoOs = `[ORDEM DE SERVIÇO PREVENTIVA NOC]\nCliente: ${alerta.clienteNome} (Login: ${alerta.login})\nEquipamento: ${alerta.equipamento}\nOLT: ${alerta.oltNome || "-"} | Slot/PON: ${alerta.slot ?? "-"}/${alerta.pon ?? "-"}\nCTO: ${alerta.cto || "-"} (Porta: ${alerta.ctoPorta || "-"})\nSinal Rx da ONU: ${alerta.sinalRxDbm ? alerta.sinalRxDbm + " dBm" : "-"} | Rx na OLT: ${alerta.sinalOltRxDbm ? alerta.sinalOltRxDbm + " dBm" : "-"}\nDiagnóstico: ${alerta.diagnostico}\nAção em Campo: ${alerta.acaoSugerida}${alerta.levarEmCampo ? `\nLevar: ${alerta.levarEmCampo}` : ""}`;
 
                 return (
                   <div
@@ -252,6 +269,11 @@ export default function RadarPage() {
                           <span className={`text-[11px] px-2.5 py-0.5 rounded-full font-medium border ${badgeColor}`}>
                             {badgeLabel}
                           </span>
+                          {sentidoLabel && (
+                            <span className="text-[11px] px-2.5 py-0.5 rounded-full font-medium border bg-secondary/40 border-border text-zinc-300">
+                              {sentidoLabel}
+                            </span>
+                          )}
                         </div>
                         <div className="flex items-center gap-2 text-xs text-muted-foreground font-mono">
                           <span>login: {alerta.login}</span>
@@ -260,18 +282,40 @@ export default function RadarPage() {
                         </div>
                       </div>
 
+                      {(alerta.sinalRxDbm != null || alerta.sinalOltRxDbm != null) && (
+                        <div className="flex flex-col items-end gap-1 self-start sm:self-auto">
                       {alerta.sinalRxDbm !== null && alerta.sinalRxDbm !== undefined && (
-                        <div className="flex items-center gap-2 self-start sm:self-auto">
+                        <div className="flex items-center gap-2">
                           <span className="text-xs text-muted-foreground font-mono">Potência Rx:</span>
                           <span
                             className={`text-sm px-2.5 py-0.5 rounded-lg font-mono font-bold border ${
                               alerta.sinalRxDbm < -27
                                 ? "bg-rose-500/15 border-rose-500/30 text-rose-400"
-                                : "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                                : alerta.sinalRxDbm < -25
+                                  ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
                             }`}
                           >
                             {alerta.sinalRxDbm.toFixed(2)} dBm
                           </span>
+                        </div>
+                      )}
+                      {alerta.sinalOltRxDbm !== null && alerta.sinalOltRxDbm !== undefined && (
+                        <div className="flex items-center gap-2">
+                          <span className="text-xs text-muted-foreground font-mono">Rx na OLT:</span>
+                          <span
+                            className={`text-sm px-2.5 py-0.5 rounded-lg font-mono font-bold border ${
+                              alerta.sinalOltRxDbm < -30
+                                ? "bg-rose-500/15 border-rose-500/30 text-rose-400"
+                                : alerta.sinalOltRxDbm < -28
+                                  ? "bg-amber-500/15 border-amber-500/30 text-amber-400"
+                                  : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                            }`}
+                          >
+                            {alerta.sinalOltRxDbm.toFixed(2)} dBm
+                          </span>
+                        </div>
+                      )}
                         </div>
                       )}
                     </div>
@@ -315,6 +359,13 @@ export default function RadarPage() {
                         </span>
                         <p className="text-muted-foreground leading-relaxed">{alerta.acaoSugerida}</p>
                       </div>
+
+                      {alerta.levarEmCampo && (
+                        <div className="p-3 rounded-xl bg-secondary/40 border border-border space-y-1">
+                          <span className="font-semibold text-foreground">O que levar:</span>
+                          <p className="text-muted-foreground leading-relaxed">{alerta.levarEmCampo}</p>
+                        </div>
+                      )}
                     </div>
 
                     {/* Botões de Ação Pronta */}
@@ -328,6 +379,7 @@ export default function RadarPage() {
                           <span>{copiadoId === alerta.id + "-os" ? "✓ OS Copiada!" : "Copiar OS Técnica"}</span>
                         </button>
 
+                        {alerta.mensagemClienteSugerida && (
                         <button
                           onClick={() => copiarTexto(alerta.id + "-zap", alerta.mensagemClienteSugerida)}
                           className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-500/20 text-emerald-400 transition-all"
@@ -335,6 +387,7 @@ export default function RadarPage() {
                           <MessageSquare className="w-3.5 h-3.5" />
                           <span>{copiadoId === alerta.id + "-zap" ? "✓ Mensagem Copiada!" : "Mensagem WhatsApp"}</span>
                         </button>
+                        )}
                       </div>
 
                       {alerta.cpeId && (

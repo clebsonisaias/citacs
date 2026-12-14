@@ -110,3 +110,18 @@ test('mapComLimite respeita o limite e mantém a ordem', async () => {
   assert.ok(pico <= 3);
   assert.deepEqual(await mapComLimite([], 3, async (n) => n), []);
 });
+
+test('PON inteira por LOS aponta porta/SFP/tronco antes do splitter', async () => {
+  const { refinarPorAlcance, ponInteira } = await import('../src/modules/sgp/causa-queda.ts');
+  const base = decidirTipoIncidente(contar(0, 9), 3);
+  assert.equal(refinarPorAlcance(base, { caidas: 10, totalNaPon: 10, ponsInteirasNaOlt: 1, totalPonsNaOlt: 4 }).tipo, 'FALHA_PORTA_PON');
+  // Só parte da PON: segue rompimento de cabo.
+  assert.equal(refinarPorAlcance(base, { caidas: 10, totalNaPon: 30, ponsInteirasNaOlt: 0, totalPonsNaOlt: 4 }).tipo, 'ROMPIMENTO_CABO');
+  // Todas as PONs da OLT: a OLT ou o POP.
+  assert.equal(refinarPorAlcance(base, { caidas: 10, totalNaPon: 10, ponsInteirasNaOlt: 3, totalPonsNaOlt: 3 }).tipo, 'FALHA_OLT');
+  // Energia continua energia, mesmo com a PON inteira.
+  const energia = decidirTipoIncidente(contar(9, 1), 3);
+  assert.equal(refinarPorAlcance(energia, { caidas: 10, totalNaPon: 10, ponsInteirasNaOlt: 1, totalPonsNaOlt: 1 }).tipo, 'QUEDA_ENERGIA');
+  // PON pequena (3 ONUs) não decide nada sozinha.
+  assert.equal(ponInteira(3, 3), false);
+});

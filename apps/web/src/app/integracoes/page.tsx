@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { Header } from "@/components/layout/header";
+import { AlertasWhatsappCard } from "@/components/noc/alertas-whatsapp-card";
 import { Check, Copy, KeyRound, Loader2, Plug, Plus } from "lucide-react";
 
 interface Chave {
@@ -210,6 +211,8 @@ export default function IntegracoesPage() {
             <li>Limite de 60 consultas por minuto por sistema. Cada consulta fica na Auditoria, com o atendente informado.</li>
           </ul>
         </section>
+
+        <AlertasWhatsappCard />
       </main>
     </>
   );

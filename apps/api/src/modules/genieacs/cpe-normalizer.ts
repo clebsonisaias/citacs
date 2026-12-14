@@ -109,6 +109,19 @@ export function normalizarDbm(v: unknown, limite = LIMITE_RX): number | null {
   return Math.round(n * 100) / 100;
 }
 
+// Saúde do transceiver GPON. Huawei escreve "SupplyVottage" (com erro de digitação).
+const TEMP_RE = /(?:Gpon|GPON|Optical)[^]*\.(?:TransceiverTemperature|Temperature)$/;
+const TENSAO_RE = /(?:Gpon|GPON|Optical)[^]*\.(?:SupplyVottage|SupplyVoltage|Voltage)$/;
+const BIAS_RE = /(?:Gpon|GPON|Optical)[^]*\.(?:BiasCurrent|TxBiasCurrent)$/;
+
+/** Valor em escala desconhecida (V, mV, 100 µV...): divide por 10 até cair na faixa plausível. */
+export function escalarFaixa(v: string | null, min: number, max: number): number | null {
+  let n = parseFloat(String(v ?? ''));
+  if (!Number.isFinite(n) || n === 0) return null;
+  for (let i = 0; i < 6 && Math.abs(n) > max; i++) n /= 10;
+  return n >= min && n <= max ? Math.round(n * 100) / 100 : null;
+}
+
 /** É ONU (tem ramo óptico) ou roteador atrás de ONU em bridge? */
 const OPTICA_RE = /(Gpon|GPON|Optical|RXPower|RxPower|TXPower|TxPower)/;
 export function temInterfaceOptica(p: Params): boolean {
@@ -127,7 +140,8 @@ const TR181_RADIO_RE = /^Device\.WiFi\.Radio\.(\d+)\.(Channel|OperatingFrequency
  * OperatingFrequencyBand, Standard "a/ac"); senão do canal (> 14 ⇒ 5 GHz).
  * Com várias redes na mesma banda (rede de convidado), a de menor índice é a principal.
  */
-export function indicesWifi(p: Params): { idx24: string | null; idx5: string | null } {
+/** Banda de cada rede Wi-Fi pelo índice (WLANConfiguration.{i} ou WiFi.SSID.{i}), só das que têm SSID. */
+export function bandasWifi(p: Params): Array<[string, '2.4GHz' | '5GHz']> {
   const redes: Record<string, Record<string, string>> = {};
   for (const nome of Object.keys(p || {})) {
     const m = nome.match(WLAN_RE) || nome.match(TR181_SSID_RE) || nome.match(TR181_RADIO_RE);
@@ -141,12 +155,17 @@ export function indicesWifi(p: Params): { idx24: string | null; idx5: string | n
     // Canal 0 = automático ainda não reportado. "ax" existe nas duas bandas, então não conta.
     return /a(?!x)/i.test(v.Standard || '') && !/[bg]/i.test(v.Standard || '');
   };
-  const comSsid = Object.entries(redes)
+  return Object.entries(redes)
     .filter(([, v]) => v.SSID)
-    .sort((a, b) => Number(a[0]) - Number(b[0]));
+    .sort((a, b) => Number(a[0]) - Number(b[0]))
+    .map(([idx, v]) => [idx, ehCinco(v) ? '5GHz' : '2.4GHz']);
+}
+
+export function indicesWifi(p: Params): { idx24: string | null; idx5: string | null } {
+  const bandas = bandasWifi(p);
   return {
-    idx24: comSsid.find(([, v]) => !ehCinco(v))?.[0] ?? null,
-    idx5: comSsid.find(([, v]) => ehCinco(v))?.[0] ?? null,
+    idx24: bandas.find(([, b]) => b === '2.4GHz')?.[0] ?? null,
+    idx5: bandas.find(([, b]) => b === '5GHz')?.[0] ?? null,
   };
 }
 
@@ -207,8 +226,13 @@ export interface CpeNormalizada {
   ipWan: string | null;
   pppoeUser: string | null;
   wanUptimeSeg: number | null;
+  /** LastConnectionError do PPPoE (ex.: ERROR_AUTHENTICATION_FAILURE). */
+  pppErro: string | null;
   sinalRx: number | null;
   sinalTx: number | null;
+  temperaturaC: number | null;
+  voltagemV: number | null;
+  biasMa: number | null;
   temOptica: boolean;
   informInterval: number | null;
   wifi: Array<{ idx: string; banda: '2.4GHz' | '5GHz'; ssid: string | null; canal: number | null; ativo: boolean; clientes: number | null }>;
@@ -255,8 +279,13 @@ export function normalizarParams(p: Params): CpeNormalizada {
     ]),
     pppoeUser: primeiro(p, [`${ppp}.Username`, `${pppTr181}.Username`]) ?? primeiroPorRegex(p, /(WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.Username$/),
     wanUptimeSeg: num(primeiro(p, [`${ppp}.Uptime`])),
+    pppErro: primeiro(p, [`${ppp}.LastConnectionError`, `${pppTr181}.LastConnectionError`]) ??
+      primeiroPorRegex(p, /(WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.LastConnectionError$/),
     sinalRx: normalizarDbm(primeiro(p, RX_CANDIDATOS) ?? primeiroPorRegex(p, RX_RE), LIMITE_RX),
     sinalTx: normalizarDbm(primeiro(p, TX_CANDIDATOS) ?? primeiroPorRegex(p, TX_RE), LIMITE_TX),
+    temperaturaC: escalarFaixa(primeiroPorRegex(p, TEMP_RE), -40, 120),
+    voltagemV: escalarFaixa(primeiroPorRegex(p, TENSAO_RE), 2.5, 4),
+    biasMa: escalarFaixa(primeiroPorRegex(p, BIAS_RE), 0.5, 100),
     temOptica: temInterfaceOptica(p),
     informInterval: num(primeiro(p, [
       'InternetGatewayDevice.ManagementServer.PeriodicInformInterval',

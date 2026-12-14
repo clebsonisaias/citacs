@@ -9,6 +9,8 @@ const TIPOS: Record<TipoIncidenteFibra, { rotulo: string; cor: string }> = {
   ROMPIMENTO_CABO: { rotulo: "Rompimento de cabo", cor: "bg-rose-500/10 border-rose-500/25 text-rose-400" },
   FALHA_CTO: { rotulo: "Falha na CTO", cor: "bg-sky-500/10 border-sky-500/25 text-sky-300" },
   QUEDA_PON: { rotulo: "Causa indefinida", cor: "bg-zinc-500/10 border-zinc-500/25 text-zinc-300" },
+  FALHA_PORTA_PON: { rotulo: "PON inteira (porta/SFP/tronco)", cor: "bg-orange-500/10 border-orange-500/25 text-orange-300" },
+  FALHA_OLT: { rotulo: "OLT inteira fora", cor: "bg-red-600/15 border-red-600/30 text-red-300" },
 };
 
 const CAUSAS: Record<CausaQuedaOnu, { rotulo: string; cor: string }> = {
@@ -111,7 +113,10 @@ export function QuedasEmMassa({ recarregar }: { recarregar: number }) {
                     {energia ? <PlugZap className="w-3.5 h-3.5" /> : <Unplug className="w-3.5 h-3.5" />}
                     {t.rotulo}
                   </span>
-                  <span className="text-sm font-semibold text-white">{inc.totalClientesAfetados} clientes caídos</span>
+                  <span className="text-sm font-semibold text-white">
+                    {inc.totalClientesAfetados} clientes caídos
+                    {inc.totalOnusNaPon ? ` de ${inc.totalOnusNaPon} na PON` : ""}
+                  </span>
                   <span className="text-[11px] text-muted-foreground">confiança {inc.probabilidadeRompimento}%</span>
                 </div>
                 <span className="text-[11px] text-muted-foreground font-mono">desde {hora(inc.horarioInicio)}</span>

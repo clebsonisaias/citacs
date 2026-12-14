@@ -10,8 +10,14 @@
  *
  * Puro: não chama rede nem banco. Testado em apps/api/test/diagnostico.test.mjs.
  */
-import { normalizarParams } from './cpe-normalizer.ts';
+import { bandasWifi, normalizarParams } from './cpe-normalizer.ts';
 import type { Params } from './cpe-normalizer.ts';
+import { analisarSaudeOnu } from '../sgp/saude-onu.ts';
+import { explicarErroPpp } from './pppoe.ts';
+import { vereditoLentidao } from './lentidao.ts';
+import { vereditoSumido } from '../sgp/sumido-acs.ts';
+import type { VereditoLentidao } from './lentidao.ts';
+import type { AchadoSaudeOnu } from '@citacs/shared';
 
 export type Camada = 'fibra' | 'wan' | 'wifi-cobertura' | 'wifi-radio' | 'aparelhos';
 export type Gravidade = 'alta' | 'media' | 'baixa';
@@ -41,6 +47,8 @@ export interface Diagnostico {
   achados: Achado[];
   propostas: Proposta[];
   resumo: string;
+  /** "Está lento": é o link ou o Wi-Fi, e o que oferecer ao cliente. */
+  lentidao: VereditoLentidao;
 }
 
 export interface OpcoesDiagnostico {
@@ -54,6 +62,27 @@ export interface OpcoesDiagnostico {
    * energia = Dying Gasp (ONU avisou antes de apagar); fibra = LOS (sumiu sem aviso).
    */
   causaQueda?: { causa: 'energia' | 'fibra' | 'manual' | 'desconhecida'; motivo?: string | null };
+  /**
+   * Sinal da ONU nos dois sentidos, lido da OLT pelo SGP (Rx da ONU × Rx na OLT).
+   * Quando vem, substitui a leitura de Rx do TR-069 porque diz também o que levar em campo.
+   */
+  optica?: {
+    sentido: 'ok' | 'ambos' | 'so_subida' | 'so_descida' | 'sem_dados';
+    gravidade: 'critica' | 'alta' | null;
+    diagnostico: string;
+    acao: string;
+    levar: string;
+  };  /** Quedas isoladas repetidas desta ONU, do histórico do ACS (ver sgp/quedas-repetidas.ts). */
+  quedasRepetidas?: { diagnostico: string; acao: string; evitar: string; causa: string } | null;
+  /** Temperatura/tensão/laser lidos da OLT pelo SGP; sem eles, usa o que a ONT informa no TR-069. */
+  saudeOnu?: AchadoSaudeOnu[];
+  /** Situação do contrato no SGP, para separar senha errada de bloqueio financeiro. */
+  contratoStatus?: string | null;
+  /** Offline no ACS: a OLT ainda vê a ONU (fibra boa)? E o PPPoE está ativo no BRAS? */
+  onuOnlineNaOlt?: boolean;
+  pppoeAtivo?: boolean | null;
+  /** A ONU lida da OLT é o próprio roteador (ONT) ou fica antes dele (bridge). */
+  onuEhORoteador?: boolean;
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -103,12 +132,19 @@ export function extrairEstacoesWifi(p: Params, hosts: ReturnType<typeof extrairH
     if (m) (porChave[`${m[1]}/${m[2]}`] = porChave[`${m[1]}/${m[2]}`] || {})[m[3]] = valor;
   }
   const porMac = new Map(hosts.filter((h) => h.mac).map((h) => [h.mac, h]));
-  return Object.values(porChave)
-    .map((d) => {
+  const bandas = new Map(bandasWifi(p));
+  // TR-181: o AccessPoint aponta para o SSID (SSIDReference "Device.WiFi.SSID.2"), que é quem tem banda.
+  const bandaDe = (chave: string): '2.4GHz' | '5GHz' | null => {
+    const rede = chave.split('/')[0];
+    const ref = p[`Device.WiFi.AccessPoint.${rede}.SSIDReference`]?.match(/SSID\.(\d+)/)?.[1];
+    return bandas.get(ref ?? rede) ?? null;
+  };
+  return Object.entries(porChave)
+    .map(([chave, d]) => {
       const mac = normMac(d.MACAddress);
       const rssi = parseRssi(d.Rssi ?? d.SignalStrength ?? d.RSSI);
       // Sem o HostName o atendente veria só um MAC, que não diz nada ao cliente.
-      return { mac, nome: porMac.get(mac)?.nome || null, rssi, qualidade: classificarRssi(rssi) };
+      return { mac, nome: porMac.get(mac)?.nome || null, rssi, qualidade: classificarRssi(rssi), banda: bandaDe(chave) };
     })
     .filter((w) => w.mac);
 }
@@ -163,7 +199,17 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
   if (!o.online) {
     const semContato = `CPE sem contato com o ACS${o.ultimoInform ? ` desde ${o.ultimoInform}` : ''}. Os dados abaixo podem estar desatualizados.`;
     const motivo = o.causaQueda?.motivo ? `OLT: ${o.causaQueda.motivo}` : null;
-    if (o.causaQueda?.causa === 'energia') {
+    if (o.onuOnlineNaOlt) {
+      // A OLT vê a ONU: a causa da "última queda" é antiga e não explica o sumiço do roteador.
+      const v = vereditoSumido(o.onuEhORoteador ? 'serial' : 'login', o.pppoeAtivo ?? null);
+      achados.push({
+        camada: 'wan', gravidade: v.gravidade,
+        mensagem: `${semContato} ${v.diagnostico}`,
+        evidencia: ['sem Inform recente', 'ONU online na OLT (SGP)', ...(o.pppoeAtivo != null ? [`PPPoE ${o.pppoeAtivo ? 'ativo' : 'caído'} no BRAS`] : [])],
+        proximoTeste: v.acao,
+        evitar: v.evitar,
+      });
+    } else if (o.causaQueda?.causa === 'energia') {
       achados.push({
         camada: 'wan', gravidade: 'alta',
         mensagem: `${semContato} A ONU caiu por falta de energia (Dying Gasp): avisou a OLT antes de apagar, então a fibra estava boa.`,
@@ -190,8 +236,48 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
     }
   }
 
+  const optica = o.online ? o.optica : undefined;
+  if (optica && optica.sentido !== 'ok' && optica.sentido !== 'sem_dados') {
+    achados.push({
+      camada: 'fibra', gravidade: optica.gravidade === 'critica' ? 'alta' : 'media',
+      mensagem: optica.diagnostico,
+      evidencia: ['sinal da ONU lido da OLT (SGP)', `levar: ${optica.levar}`],
+      proximoTeste: optica.acao,
+      evitar: optica.sentido === 'so_subida'
+        ? 'Mandar equipe de fusão: a fibra está boa na descida.'
+        : 'Trocar a ONU antes de medir a fibra.',
+    });
+  }
+
+  if (o.online) {
+    const saude = o.saudeOnu ?? analisarSaudeOnu({ temperaturaC: n.temperaturaC, voltagemV: n.voltagemV, biasMa: n.biasMa, txDbm: n.sinalTx });
+    for (const a of saude) {
+      achados.push({
+        camada: a.tipo === 'tensao' ? 'wan' : 'fibra',
+        gravidade: a.gravidade === 'critica' ? 'alta' : 'media',
+        mensagem: a.diagnostico,
+        evidencia: [o.saudeOnu ? 'leitura da ONU na OLT (SGP)' : 'leitura da ONT no TR-069'],
+        proximoTeste: a.acao,
+        evitar: a.tipo === 'tensao' ? 'Trocar a ONU antes de trocar a fonte.' : undefined,
+      });
+    }
+  }
+
+  const qr = o.quedasRepetidas;
+  if (qr) {
+    achados.push({
+      camada: qr.causa === 'energia' ? 'wan' : 'fibra', gravidade: 'media',
+      mensagem: qr.diagnostico,
+      evidencia: ['histórico de quedas da ONU no ACS, comparado com os vizinhos da mesma PON'],
+      proximoTeste: qr.acao,
+      evitar: qr.evitar,
+    });
+  }
+
   const rx = n.sinalRx;
-  if (rx != null && (rx < -24.5 || rx > -8)) {
+  // Com a leitura da OLT nos dois sentidos, o Rx do TR-069 só repetiria o mesmo achado.
+  const temOptica = !!optica && optica.sentido !== 'sem_dados';
+  if (!temOptica && rx != null && (rx < -24.5 || rx > -8)) {
     const critico = rx < -27;
     achados.push({
       camada: 'fibra', gravidade: critico ? 'alta' : 'media',
@@ -205,12 +291,22 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
   }
 
   if (n.wanStatus && !/^(Connected|Up)$/.test(n.wanStatus)) {
-    achados.push({
-      camada: 'wan', gravidade: 'alta',
-      mensagem: `Conexão de internet da CPE está "${n.wanStatus}".`,
-      evidencia: [`status WAN ${n.wanStatus}`],
-      proximoTeste: 'Ver autenticação PPPoE no BRAS (usuário, senha, VLAN) e o log de quedas.',
-    });
+    // O último erro do PPPoE diz se é senha, bloqueio, VLAN/BRAS ou pool de IP.
+    const ppp = o.online ? explicarErroPpp(n.pppErro, { contratoStatus: o.contratoStatus }) : null;
+    achados.push(ppp
+      ? {
+          camada: 'wan', gravidade: ppp.gravidade,
+          mensagem: `Internet da CPE "${n.wanStatus}". ${ppp.mensagem}`,
+          evidencia: [`status WAN ${n.wanStatus}`, `último erro do PPPoE: ${n.pppErro}`],
+          proximoTeste: ppp.proximoTeste,
+          evitar: ppp.evitar,
+        }
+      : {
+          camada: 'wan', gravidade: 'alta',
+          mensagem: `Conexão de internet da CPE está "${n.wanStatus}".`,
+          evidencia: [`status WAN ${n.wanStatus}`, ...(n.pppErro ? [`último erro do PPPoE: ${n.pppErro}`] : [])],
+          proximoTeste: 'Ver autenticação PPPoE no BRAS (usuário, senha, VLAN) e o log de quedas.',
+        });
   }
 
   if (ping && ping.perda > 0) {
@@ -294,7 +390,15 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
     : 'Nenhuma anomalia nos dados que o ACS enxerga.');
   partes.push('Nenhuma configuração foi alterada.');
 
+  const lentidao = vereditoLentidao({
+    achados,
+    estacoes,
+    tem5g: n.wifi.some((w) => w.banda === '5GHz' && w.ativo),
+    ativos,
+  });
+
   return {
+    lentidao,
     camadaProvavel: principal?.camada ?? null,
     confianca: principal?.gravidade ?? null,
     achados,
