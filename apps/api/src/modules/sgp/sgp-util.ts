@@ -14,6 +14,9 @@ export interface ClienteSgp {
   macConectado?: string | null;
   downloadMb?: number | null;
   uploadMb?: number | null;
+  /** Situação do contrato no SGP (ex.: "Ativo", "Cancelado"), quando vier. */
+  status?: string | null;
+  contrato?: string | number | null;
 }
 
 export const normalizarLogin = (s: string | null | undefined) => (s ?? '').trim().toLowerCase();

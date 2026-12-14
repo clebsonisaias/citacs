@@ -270,9 +270,11 @@ export function OnuBridgeCard({ cpeId, routerOpticalRx, routerModel }: OnuBridge
               <div className="flex justify-between items-center pt-1 border-t border-border/30 text-[11px]">
                 <span className="text-muted-foreground">Última Queda:</span>
                 <span className="text-amber-400 font-medium">
-                  {data.ultimoMotivoQueda.toLowerCase().includes("dying")
+                  {data.causaQueda === "energia" || data.ultimoMotivoQueda.toLowerCase().includes("dying")
                     ? "Falta de Energia (Dying Gasp)"
-                    : data.ultimoMotivoQueda}
+                    : data.causaQueda === "fibra"
+                      ? `Perda de sinal na fibra (${data.ultimoMotivoQueda})`
+                      : data.ultimoMotivoQueda}
                 </span>
               </div>
             )}

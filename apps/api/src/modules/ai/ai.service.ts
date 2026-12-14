@@ -100,7 +100,9 @@ export class AiService {
    * e regras avançadas de diagnóstico de Wi-Fi e fibra (baseado em wifi-optimizer).
    */
   async diagnoseCpe(cpe: CpeDevice, params: Record<string, string>, tenantId?: string, planoMbps?: number): Promise<AiDiagnosticResult> {
-    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps });
+    // Offline: a OLT diz se a ONU caiu por energia (Dying Gasp) ou fibra (LOS).
+    const causaQueda = cpe.online ? null : await this.sgp.causaQuedaDoCliente(cpe.pppoeUsername);
+    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, causaQueda: causaQueda ?? undefined });
     const issues = diag.achados.map((a) => `[${a.camada}] ${a.mensagem}`);
     const gravs = new Set(diag.achados.map((a) => a.gravidade));
     const severity: AiDiagnosticResult['severity'] =
@@ -213,7 +215,13 @@ Instruções específicas:
     const found = await this.genieacs.getDeviceComParams(String(id).slice(0, 200));
     if (!found) return { erro: 'Roteador não encontrado no ACS.' };
     const planoMbps = await this.sgp.planoMbpsDoCpe(found.cpe);
-    const d = diagnosticar(found.params, { online: found.cpe.online, ultimoInform: found.cpe.lastInform, planoMbps });
+    const causaQueda = found.cpe.online ? null : await this.sgp.causaQuedaDoCliente(found.cpe.pppoeUsername);
+    const d = diagnosticar(found.params, {
+      online: found.cpe.online,
+      ultimoInform: found.cpe.lastInform,
+      planoMbps,
+      causaQueda: causaQueda ?? undefined,
+    });
     return {
       id: found.cpe.id,
       online: found.cpe.online,

@@ -60,6 +60,26 @@ test('offline: camada wan, alta, e avisa que os dados podem estar velhos', () =>
   assert.match(d.achados[0].mensagem, /sem contato com o ACS desde 2026-11-13T19:00:00Z/);
 });
 
+test('offline com Dying Gasp: diz que é energia e evita OS de fibra', () => {
+  const d = diagnosticar(base(), { online: false, causaQueda: { causa: 'energia', motivo: 'dying-gasp' } });
+  assert.equal(d.camadaProvavel, 'wan');
+  assert.match(d.achados[0].mensagem, /falta de energia \(Dying Gasp\)/);
+  assert.ok(d.achados[0].evidencia.includes('OLT: dying-gasp'));
+  assert.match(d.achados[0].evitar, /OS de fibra/);
+});
+
+test('offline com LOS: aponta a camada fibra', () => {
+  const d = diagnosticar(base(), { online: false, causaQueda: { causa: 'fibra', motivo: 'LOSi' } });
+  assert.equal(d.camadaProvavel, 'fibra');
+  assert.match(d.achados[0].mensagem, /perdeu o sinal óptico \(LOS\)/);
+});
+
+test('offline com causa desconhecida mantém a mensagem genérica', () => {
+  const d = diagnosticar(base(), { online: false, causaQueda: { causa: 'desconhecida', motivo: null } });
+  assert.equal(d.camadaProvavel, 'wan');
+  assert.match(d.achados[0].proximoTeste, /confirmar energia no cliente/);
+});
+
 test('5 GHz em DFS: só proposta de teste, com valor para desfazer', () => {
   const d = diagnosticar({ ...base(), [`${W}.5.Channel`]: '100' }, online);
   assert.equal(d.achados[0].camada, 'wifi-radio');

@@ -22,6 +22,7 @@ import {
   Zap,
 } from "lucide-react";
 import Link from "next/link";
+import { QuedasEmMassa } from "@/components/radar/quedas-em-massa";
 
 export default function RadarPage() {
   const [data, setData] = useState<RespostaRadarPreditivo | null>(null);
@@ -30,6 +31,7 @@ export default function RadarPage() {
   const [search, setSearch] = useState("");
   const [filtro, setFiltro] = useState<"todos" | "critica" | "alta" | "cluster" | "wifi">("todos");
   const [copiadoId, setCopiadoId] = useState<string | null>(null);
+  const [rodada, setRodada] = useState(0);
 
   const carregarRadar = () => {
     setLoading(true);
@@ -97,7 +99,10 @@ export default function RadarPage() {
           </div>
 
           <button
-            onClick={carregarRadar}
+            onClick={() => {
+              setRodada((r) => r + 1);
+              carregarRadar();
+            }}
             disabled={loading}
             className="flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-secondary/80 hover:bg-secondary text-sm font-semibold border border-border text-foreground transition-all active:scale-[0.98] disabled:opacity-50 shrink-0"
           >
@@ -168,6 +173,9 @@ export default function RadarPage() {
             </div>
           </div>
         )}
+
+        {/* Quedas em massa: energia (Dying Gasp) x fibra (LOS) */}
+        <QuedasEmMassa recarregar={rodada} />
 
         {/* Barra de Busca e Filtro */}
         <div className="flex flex-col sm:flex-row items-center gap-3">

@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { GenieacsService } from '../genieacs/genieacs.service';
-import { SgpService } from '../sgp/sgp.service';
+import { CausaQuedaInfo, SgpService } from '../sgp/sgp.service';
+import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
 import { 
   AlertaRadarPreditivo, 
   CpeDevice, 
@@ -8,8 +9,7 @@ import {
   TipoAlertaRadar, 
   IncidenteFibra, 
   CpeFantasmaAlerta,
-  Tr143PingResult,
-  Tr143SpeedtestResult
+  CausaQuedaOnu,
 } from '@citacs/shared';
 
 @Injectable()
@@ -304,56 +304,101 @@ export class CpeService {
     const incidentes: IncidenteFibra[] = [];
     const agora = new Date().toISOString();
 
-    for (const [chave, lista] of gruposPon.entries()) {
-      // Gatilho: 3 ou mais clientes caídos na mesma porta PON
-      if (lista.length >= 3) {
-        const [oltNome, slotStr, ponStr] = chave.split('__');
-        const slot = parseInt(slotStr.replace('slot_', ''), 10) || 0;
-        const pon = parseInt(ponStr.replace('pon_', ''), 10) || 0;
+    // Gatilho: 3 ou mais clientes caídos na mesma porta PON
+    const gruposAlvo = [...gruposPon.entries()].filter(([, lista]) => lista.length >= 3);
 
-        const ctosSet = new Set<string>();
-        for (const item of lista) {
-          if (item.cto) ctosSet.add(item.cto);
+    // Causa da queda (Dying Gasp x LOS) só das ONUs desses grupos, 5 consultas por vez e com teto,
+    // para uma queda grande não derrubar o SGP/OLT de consultas.
+    const MAX_CONSULTAS = 300;
+    const idsParaConsultar = [...new Set(gruposAlvo.flatMap(([, l]) => l.map((o: any) => o.id)).filter((id) => id != null))]
+      .slice(0, MAX_CONSULTAS);
+    const causas = new Map<string, CausaQuedaInfo>();
+    await mapComLimite(idsParaConsultar, 5, async (id) => {
+      causas.set(String(id), await this.sgpService.causaQuedaOnu(id));
+    });
+
+    for (const [chave, lista] of gruposAlvo) {
+      const [oltNome, slotStr, ponStr] = chave.split('__');
+      const slot = parseInt(slotStr.replace('slot_', ''), 10) || 0;
+      const pon = parseInt(ponStr.replace('pon_', ''), 10) || 0;
+
+      const ctosAfetadas = [...new Set(lista.map((o: any) => o.cto).filter(Boolean))] as string[];
+
+      const contagem = contagemVazia();
+      const clientes = lista.map((o: any) => {
+        const c = causas.get(String(o.id));
+        const causaQueda: CausaQuedaOnu = c?.causa ?? 'desconhecida';
+        contagem[causaQueda]++;
+        return {
+          nome: o.service_cliente || 'Assinante NetGo',
+          login: o.service_login || o.login || '-',
+          contrato: o.service_contrato || o.contrato,
+          cto: o.cto,
+          sinalAnteriorRx: o.info_rx ? parseFloat(o.info_rx) : null,
+          causaQueda,
+          motivoQuedaBruto: c?.motivoBruto ?? null,
+          ultimaQuedaEm: c?.ultimaQuedaEm ?? null,
+        };
+      });
+
+      const { tipo, probabilidade, misto } = decidirTipoIncidente(contagem, ctosAfetadas.length);
+
+      // Início: a queda mais antiga que a OLT informou; senão, a data da leitura no SGP.
+      const horasQueda = clientes.map((c) => c.ultimaQuedaEm).filter(Boolean).map((h) => Date.parse(h as string));
+      const horarioInicio = horasQueda.length
+        ? new Date(Math.min(...horasQueda)).toISOString()
+        : lista[0]?.info_date && Number.isFinite(Date.parse(lista[0].info_date))
+          ? new Date(lista[0].info_date).toISOString()
+          : agora;
+
+      const ctosTxt = ctosAfetadas.slice(0, 3).join(', ') || 'N/A';
+      const resumoCausas = `Causa na OLT: ${contagem.energia} Dying Gasp (energia), ${contagem.fibra} LOS (fibra)` +
+        (contagem.manual ? `, ${contagem.manual} ação manual` : '') +
+        (contagem.desconhecida ? `, ${contagem.desconhecida} sem causa` : '') + '.';
+
+      let diagnosticoIa: string;
+      let acaoRecomendadaFusao: string;
+
+      if (tipo === 'QUEDA_ENERGIA') {
+        const longa = horasQueda.length > 0 && Date.now() - Math.min(...horasQueda) > ENERGIA_LIMITE_MS;
+        diagnosticoIa = `QUEDA DE ENERGIA NA REGIÃO: ${contagem.energia} de ${lista.length} ONUs da PON ${pon} (OLT ${oltNome}) avisaram a OLT com Dying Gasp antes de apagar, em ${ctosAfetadas.length} CTO(s) (${ctosTxt}). A fibra estava íntegra quando caíram.`;
+        acaoRecomendadaFusao = 'Não despachar equipe de fusão. Confirmar falta de energia com a concessionária ou com clientes da região e aguardar o retorno da luz.';
+        if (longa) {
+          diagnosticoIa += ' A queda passa de 2 horas.';
+          acaoRecomendadaFusao += ' Como já passou de 2 horas: se a luz já voltou na região e as ONUs continuam caídas, tratar como possível rompimento (poste ou árvore pode ter levado o cabo junto).';
         }
-        const ctosAfetadas = Array.from(ctosSet);
-
-        // Se atingir 2 ou mais CTOs diferentes, a probabilidade de rompimento de tronco é altíssima
-        const isRompimentoTronco = ctosAfetadas.length >= 2;
-        const probabilidade = isRompimentoTronco ? 98 : 85;
-        const tipo: 'ROMPIMENTO_CABO' | 'FALHA_ENERGIA_CTO' | 'QUEDA_PON' = isRompimentoTronco
-          ? 'ROMPIMENTO_CABO'
-          : 'FALHA_ENERGIA_CTO';
-
-        const diagnosticoIa = isRompimentoTronco
-          ? `ALERTA DE CORTE DE FIBRA: ${lista.length} clientes sem sinal óptico espalhados em ${ctosAfetadas.length} caixas CTOs (${ctosAfetadas.slice(0, 3).join(', ')}). O padrão indica rompimento no cabo troncal da porta PON ${pon} da OLT ${oltNome}.`
-          : `FALHA CONCENTRADA NA CTO: ${lista.length} clientes caídos exclusivamente na caixa ${ctosAfetadas[0] || 'N/A'}. Causa provável: splitter secundário danificado, conector primário solto ou corte do ramal de atendimento da caixa.`;
-
-        const acaoRecomendadaFusao = isRompimentoTronco
-          ? `Despachar equipe de fusão com OTDR na rota da OLT ${oltNome} (Slot ${slot}/PON ${pon}). Iniciar disparo a partir do DIO da central para localizar distância exata do corte em metros.`
-          : `Despachar técnico de campo diretamente até a caixa ${ctosAfetadas[0] || 'CTO'} para inspeção do conector de entrada e teste de potência com Power Meter.`;
-
-        incidentes.push({
-          id: `incidente-${chave}-${Date.now().toString(36)}`,
-          oltNome,
-          slot,
-          pon,
-          ctosAfetadas,
-          totalClientesAfetados: lista.length,
-          clientes: lista.map((o: any) => ({
-            nome: o.service_cliente || 'Assinante NetGo',
-            login: o.service_login || o.login || '-',
-            contrato: o.service_contrato || o.contrato,
-            cto: o.cto,
-            sinalAnteriorRx: o.info_rx ? parseFloat(o.info_rx) : null,
-          })),
-          tipo,
-          probabilidadeRompimento: probabilidade,
-          horarioInicio: lista[0]?.info_date ? new Date(lista[0].info_date).toISOString() : agora,
-          status: 'EM_ANDAMENTO',
-          diagnosticoIa,
-          acaoRecomendadaFusao,
-        });
+      } else if (tipo === 'ROMPIMENTO_CABO') {
+        diagnosticoIa = `ALERTA DE CORTE DE FIBRA: ${lista.length} clientes sem sinal óptico espalhados em ${ctosAfetadas.length} caixas CTOs (${ctosTxt}). O padrão indica rompimento no cabo troncal da porta PON ${pon} da OLT ${oltNome}.`;
+        acaoRecomendadaFusao = `Despachar equipe de fusão com OTDR na rota da OLT ${oltNome} (Slot ${slot}/PON ${pon}). Iniciar disparo a partir do DIO da central para localizar distância exata do corte em metros.`;
+      } else if (tipo === 'FALHA_CTO') {
+        diagnosticoIa = `FALHA CONCENTRADA NA CTO: ${lista.length} clientes caídos exclusivamente na caixa ${ctosAfetadas[0] || 'N/A'}. Causa provável: splitter secundário danificado, conector primário solto ou corte do ramal de atendimento da caixa.`;
+        acaoRecomendadaFusao = `Despachar técnico de campo diretamente até a caixa ${ctosAfetadas[0] || 'CTO'} para inspeção do conector de entrada e teste de potência com Power Meter.`;
+      } else {
+        diagnosticoIa = `QUEDA NA PON ${pon} (OLT ${oltNome}): ${lista.length} clientes caídos em ${ctosAfetadas.length} CTO(s) (${ctosTxt}), sem causa predominante na OLT.`;
+        acaoRecomendadaFusao = `Conferir alarmes da PON ${pon} na OLT ${oltNome} e confirmar energia na região antes de despachar equipe.`;
       }
+
+      if (misto) {
+        diagnosticoIa += ' Há quedas por energia e por fibra na mesma PON: pode ser poste ou árvore que derrubou energia e cabo juntos.';
+      }
+      diagnosticoIa += ` ${resumoCausas}`;
+
+      incidentes.push({
+        id: `incidente-${chave}-${Date.now().toString(36)}`,
+        oltNome,
+        slot,
+        pon,
+        ctosAfetadas,
+        totalClientesAfetados: lista.length,
+        clientes,
+        tipo,
+        probabilidadeRompimento: probabilidade,
+        contagemCausas: contagem,
+        horarioInicio,
+        status: 'EM_ANDAMENTO',
+        diagnosticoIa,
+        acaoRecomendadaFusao,
+      });
     }
 
     // Ordena pelo maior número de clientes afetados primeiro
@@ -407,7 +452,7 @@ export class CpeService {
    */
   async obterDiagnosticoLinhaTr143(cpeId: string): Promise<any> {
     const [cpe, ping, speed] = await Promise.all([
-      this.genieacsService.getDevice(cpeId),
+      this.genieacsService.getDeviceById(cpeId),
       this.genieacsService.getPingDiagnostics(cpeId).catch(() => null),
       this.genieacsService.getSpeedtestDiagnostics(cpeId).catch(() => null),
     ]);
