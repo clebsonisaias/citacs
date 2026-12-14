@@ -113,7 +113,9 @@ export class AiService {
     // Offline: a OLT diz se a ONU caiu por energia (Dying Gasp) ou fibra (LOS).
     // Online: o sinal nos dois sentidos diz se a perda é na fibra ou no laser da ONU.
     const onu = await this.sgp.leituraOnuDoCliente(cpe.pppoeUsername);
-    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, ...dadosDaOnu(onu, cpe.online) });
+    // Contrato do SGP: separa senha errada de bloqueio financeiro quando o PPPoE falha.
+    const contratoStatus = (await this.sgp.clienteDoRoteador(cpe).catch(() => null))?.cliente?.status ?? null;
+    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, contratoStatus, ...dadosDaOnu(onu, cpe.online) });
     const issues = diag.achados.map((a) => `[${a.camada}] ${a.mensagem}`);
     const gravs = new Set(diag.achados.map((a) => a.gravidade));
     const severity: AiDiagnosticResult['severity'] =
@@ -227,10 +229,12 @@ Instruções específicas:
     if (!found) return { erro: 'Roteador não encontrado no ACS.' };
     const planoMbps = await this.sgp.planoMbpsDoCpe(found.cpe);
     const onu = await this.sgp.leituraOnuDoCliente(found.cpe.pppoeUsername);
+    const contratoStatus = (await this.sgp.clienteDoRoteador(found.cpe).catch(() => null))?.cliente?.status ?? null;
     const d = diagnosticar(found.params, {
       online: found.cpe.online,
       ultimoInform: found.cpe.lastInform,
       planoMbps,
+      contratoStatus,
       ...dadosDaOnu(onu, found.cpe.online),
     });
     return {

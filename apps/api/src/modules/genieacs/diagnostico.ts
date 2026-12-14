@@ -13,6 +13,7 @@
 import { normalizarParams } from './cpe-normalizer.ts';
 import type { Params } from './cpe-normalizer.ts';
 import { analisarSaudeOnu } from '../sgp/saude-onu.ts';
+import { explicarErroPpp } from './pppoe.ts';
 import type { AchadoSaudeOnu } from '@citacs/shared';
 
 export type Camada = 'fibra' | 'wan' | 'wifi-cobertura' | 'wifi-radio' | 'aparelhos';
@@ -70,6 +71,8 @@ export interface OpcoesDiagnostico {
   quedasRepetidas?: { diagnostico: string; acao: string; evitar: string; causa: string } | null;
   /** Temperatura/tensão/laser lidos da OLT pelo SGP; sem eles, usa o que a ONT informa no TR-069. */
   saudeOnu?: AchadoSaudeOnu[];
+  /** Situação do contrato no SGP, para separar senha errada de bloqueio financeiro. */
+  contratoStatus?: string | null;
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -261,12 +264,22 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
   }
 
   if (n.wanStatus && !/^(Connected|Up)$/.test(n.wanStatus)) {
-    achados.push({
-      camada: 'wan', gravidade: 'alta',
-      mensagem: `Conexão de internet da CPE está "${n.wanStatus}".`,
-      evidencia: [`status WAN ${n.wanStatus}`],
-      proximoTeste: 'Ver autenticação PPPoE no BRAS (usuário, senha, VLAN) e o log de quedas.',
-    });
+    // O último erro do PPPoE diz se é senha, bloqueio, VLAN/BRAS ou pool de IP.
+    const ppp = o.online ? explicarErroPpp(n.pppErro, { contratoStatus: o.contratoStatus }) : null;
+    achados.push(ppp
+      ? {
+          camada: 'wan', gravidade: ppp.gravidade,
+          mensagem: `Internet da CPE "${n.wanStatus}". ${ppp.mensagem}`,
+          evidencia: [`status WAN ${n.wanStatus}`, `último erro do PPPoE: ${n.pppErro}`],
+          proximoTeste: ppp.proximoTeste,
+          evitar: ppp.evitar,
+        }
+      : {
+          camada: 'wan', gravidade: 'alta',
+          mensagem: `Conexão de internet da CPE está "${n.wanStatus}".`,
+          evidencia: [`status WAN ${n.wanStatus}`, ...(n.pppErro ? [`último erro do PPPoE: ${n.pppErro}`] : [])],
+          proximoTeste: 'Ver autenticação PPPoE no BRAS (usuário, senha, VLAN) e o log de quedas.',
+        });
   }
 
   if (ping && ping.perda > 0) {

@@ -220,6 +220,8 @@ export interface CpeNormalizada {
   ipWan: string | null;
   pppoeUser: string | null;
   wanUptimeSeg: number | null;
+  /** LastConnectionError do PPPoE (ex.: ERROR_AUTHENTICATION_FAILURE). */
+  pppErro: string | null;
   sinalRx: number | null;
   sinalTx: number | null;
   temperaturaC: number | null;
@@ -271,6 +273,8 @@ export function normalizarParams(p: Params): CpeNormalizada {
     ]),
     pppoeUser: primeiro(p, [`${ppp}.Username`, `${pppTr181}.Username`]) ?? primeiroPorRegex(p, /(WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.Username$/),
     wanUptimeSeg: num(primeiro(p, [`${ppp}.Uptime`])),
+    pppErro: primeiro(p, [`${ppp}.LastConnectionError`, `${pppTr181}.LastConnectionError`]) ??
+      primeiroPorRegex(p, /(WANPPPConnection\.\d+|Device\.PPP\.Interface\.\d+)\.LastConnectionError$/),
     sinalRx: normalizarDbm(primeiro(p, RX_CANDIDATOS) ?? primeiroPorRegex(p, RX_RE), LIMITE_RX),
     sinalTx: normalizarDbm(primeiro(p, TX_CANDIDATOS) ?? primeiroPorRegex(p, TX_RE), LIMITE_TX),
     temperaturaC: escalarFaixa(primeiroPorRegex(p, TEMP_RE), -40, 120),
