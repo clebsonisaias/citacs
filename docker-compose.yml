@@ -49,6 +49,15 @@ services:
       # INTEGRACAO_CHAVES=atendehub:<hash>. Vazia = rota recusa todo mundo.
       INTEGRACAO_CHAVES: ${INTEGRACAO_CHAVES:-}
       INTEGRACAO_LIMITE_MIN: ${INTEGRACAO_LIMITE_MIN:-60}
+      # Histórico de quedas das ONUs (varredura do SGP, em minutos; 0 desliga).
+      QUEDAS_VARREDURA_MIN: ${QUEDAS_VARREDURA_MIN:-5}
+      # Alertas de queda em massa no WhatsApp do NOC via WAHA. Sem WAHA_URL ou NOC_WHATSAPP_CHAT, desligado.
+      WAHA_URL: ${WAHA_URL:-}
+      WAHA_API_KEY: ${WAHA_API_KEY:-}
+      WAHA_SESSION: ${WAHA_SESSION:-default}
+      NOC_WHATSAPP_CHAT: ${NOC_WHATSAPP_CHAT:-}
+      ALERTA_NOC_MIN: ${ALERTA_NOC_MIN:-5}
+      ACS_URL_PUBLICA: ${ACS_URL_PUBLICA:-https://acs.citmax.com.br}
     networks:
       - citacs-network
       - mqkobhd3qvrkco4raqdtl5rt # Rede interna do serviço GenieACS no Coolify
