@@ -238,6 +238,9 @@ export default function RadarPage() {
                 } else if (alerta.tipo === "quedas_frequentes") {
                   badgeColor = "bg-yellow-500/10 border-yellow-500/20 text-yellow-300";
                   badgeLabel = "Quedas repetidas (só este cliente)";
+                } else if (alerta.tipo === "roteador_sem_acs") {
+                  badgeColor = "bg-teal-500/10 border-teal-500/20 text-teal-300";
+                  badgeLabel = "Fibra OK, roteador sem contato";
                 } else if (alerta.tipo === "modulo_pon") {
                   badgeColor = "bg-orange-500/10 border-orange-500/20 text-orange-300";
                   badgeLabel = "Módulo da PON na OLT";

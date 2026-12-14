@@ -11,15 +11,23 @@ import { diagnosticar } from '../genieacs/diagnostico';
 import { GenieacsService } from '../genieacs/genieacs.service';
 import { SgpService } from '../sgp/sgp.service';
 import { filtrar, motivoFalhaIa, paraIa } from './copilot-util';
+import { serialGponHex } from '../sgp/sumido-acs';
 import type { OnuBridgeTelemetry } from '@citacs/shared';
 
 /** Causa da queda (só offline), sentido da perda óptica (só online) e quedas repetidas, a partir da ONU lida no SGP. */
-function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean) {
+function dadosDaOnu(onu: OnuBridgeTelemetry | null, online: boolean, cpe: { serialNumber?: string }, pppoeAtivo: boolean | null) {
   if (!onu) return {};
   const quedasRepetidas = onu.quedasRecentes?.veredito ?? undefined;
-  return online
-    ? { optica: onu.analiseOptica ?? undefined, quedasRepetidas, saudeOnu: onu.saude }
-    : { causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null }, quedasRepetidas };
+  if (online) return { optica: onu.analiseOptica ?? undefined, quedasRepetidas, saudeOnu: onu.saude };
+  const sn = serialGponHex(cpe.serialNumber);
+  return {
+    causaQueda: { causa: onu.causaQueda ?? 'desconhecida', motivo: onu.ultimoMotivoQueda ?? null },
+    quedasRepetidas,
+    // Roteador sem contato com a ONU ainda vista pela OLT: o defeito é o roteador.
+    onuOnlineNaOlt: /online/i.test(onu.status ?? '') && onu.sinalRxDbm != null && onu.sinalRxDbm > -38,
+    pppoeAtivo,
+    onuEhORoteador: !!sn && sn === serialGponHex(onu.serial),
+  };
 }
 
 /** Ferramentas do chat. Só leitura: a IA não tem como reiniciar, resetar nem mudar Wi-Fi. */
@@ -114,8 +122,14 @@ export class AiService {
     // Online: o sinal nos dois sentidos diz se a perda é na fibra ou no laser da ONU.
     const onu = await this.sgp.leituraOnuDoCliente(cpe.pppoeUsername);
     // Contrato do SGP: separa senha errada de bloqueio financeiro quando o PPPoE falha.
-    const contratoStatus = (await this.sgp.clienteDoRoteador(cpe).catch(() => null))?.cliente?.status ?? null;
-    const diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform, planoMbps, contratoStatus, ...dadosDaOnu(onu, cpe.online) });
+    const cliente = (await this.sgp.clienteDoRoteador(cpe).catch(() => null))?.cliente ?? null;
+    const diag = diagnosticar(params, {
+      online: cpe.online,
+      ultimoInform: cpe.lastInform,
+      planoMbps,
+      contratoStatus: cliente?.status ?? null,
+      ...dadosDaOnu(onu, cpe.online, cpe, cliente?.online ?? null),
+    });
     const issues = diag.achados.map((a) => `[${a.camada}] ${a.mensagem}`);
     const gravs = new Set(diag.achados.map((a) => a.gravidade));
     const severity: AiDiagnosticResult['severity'] =
@@ -232,13 +246,13 @@ Instruções específicas:
     if (!found) return { erro: 'Roteador não encontrado no ACS.' };
     const planoMbps = await this.sgp.planoMbpsDoCpe(found.cpe);
     const onu = await this.sgp.leituraOnuDoCliente(found.cpe.pppoeUsername);
-    const contratoStatus = (await this.sgp.clienteDoRoteador(found.cpe).catch(() => null))?.cliente?.status ?? null;
+    const cliente = (await this.sgp.clienteDoRoteador(found.cpe).catch(() => null))?.cliente ?? null;
     const d = diagnosticar(found.params, {
       online: found.cpe.online,
       ultimoInform: found.cpe.lastInform,
       planoMbps,
-      contratoStatus,
-      ...dadosDaOnu(onu, found.cpe.online),
+      contratoStatus: cliente?.status ?? null,
+      ...dadosDaOnu(onu, found.cpe.online, found.cpe, cliente?.online ?? null),
     });
     return {
       id: found.cpe.id,

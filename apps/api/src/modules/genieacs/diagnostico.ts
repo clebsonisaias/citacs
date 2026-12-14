@@ -15,6 +15,7 @@ import type { Params } from './cpe-normalizer.ts';
 import { analisarSaudeOnu } from '../sgp/saude-onu.ts';
 import { explicarErroPpp } from './pppoe.ts';
 import { vereditoLentidao } from './lentidao.ts';
+import { vereditoSumido } from '../sgp/sumido-acs.ts';
 import type { VereditoLentidao } from './lentidao.ts';
 import type { AchadoSaudeOnu } from '@citacs/shared';
 
@@ -77,6 +78,11 @@ export interface OpcoesDiagnostico {
   saudeOnu?: AchadoSaudeOnu[];
   /** Situação do contrato no SGP, para separar senha errada de bloqueio financeiro. */
   contratoStatus?: string | null;
+  /** Offline no ACS: a OLT ainda vê a ONU (fibra boa)? E o PPPoE está ativo no BRAS? */
+  onuOnlineNaOlt?: boolean;
+  pppoeAtivo?: boolean | null;
+  /** A ONU lida da OLT é o próprio roteador (ONT) ou fica antes dele (bridge). */
+  onuEhORoteador?: boolean;
 }
 
 // ── Leitura da casa (port do Maxxi) ──────────────────────────────────────────
@@ -193,7 +199,17 @@ export function diagnosticar(p: Params, o: OpcoesDiagnostico): Diagnostico {
   if (!o.online) {
     const semContato = `CPE sem contato com o ACS${o.ultimoInform ? ` desde ${o.ultimoInform}` : ''}. Os dados abaixo podem estar desatualizados.`;
     const motivo = o.causaQueda?.motivo ? `OLT: ${o.causaQueda.motivo}` : null;
-    if (o.causaQueda?.causa === 'energia') {
+    if (o.onuOnlineNaOlt) {
+      // A OLT vê a ONU: a causa da "última queda" é antiga e não explica o sumiço do roteador.
+      const v = vereditoSumido(o.onuEhORoteador ? 'serial' : 'login', o.pppoeAtivo ?? null);
+      achados.push({
+        camada: 'wan', gravidade: v.gravidade,
+        mensagem: `${semContato} ${v.diagnostico}`,
+        evidencia: ['sem Inform recente', 'ONU online na OLT (SGP)', ...(o.pppoeAtivo != null ? [`PPPoE ${o.pppoeAtivo ? 'ativo' : 'caído'} no BRAS`] : [])],
+        proximoTeste: v.acao,
+        evitar: v.evitar,
+      });
+    } else if (o.causaQueda?.causa === 'energia') {
       achados.push({
         camada: 'wan', gravidade: 'alta',
         mensagem: `${semContato} A ONU caiu por falta de energia (Dying Gasp): avisou a OLT antes de apagar, então a fibra estava boa.`,

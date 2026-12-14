@@ -5,6 +5,7 @@ import { HistoricoQuedasService } from '../sgp/historico-quedas.service';
 import { contagemVazia, decidirTipoIncidente, ENERGIA_LIMITE_MS, mapComLimite } from '../sgp/causa-queda';
 import { analisarSentidoOptico, leituraDoSgp, ponsComDefeitoDeModulo } from '../sgp/sentido-optico';
 import { diagnosticar } from '../genieacs/diagnostico';
+import { encontrarSumidosDoAcs, vereditoSumido } from '../sgp/sumido-acs';
 import { 
   AlertaRadarPreditivo, 
   CpeDevice, 
@@ -308,7 +309,43 @@ export class CpeService {
       });
     }
 
-    // 6. Avalia CPEs do ACS (Wi-Fi e saturação)
+    // 6. ONU online na OLT, mas o roteador sumiu do ACS: o defeito é o roteador, não a fibra.
+    const sumidos = encontrarSumidosDoAcs(onusSgp, cpes).slice(0, 60);
+    const pppoe = await mapComLimite(sumidos, 5, async (s) =>
+      (await this.sgpService.clienteDoRoteador(s.cpe as CpeDevice).catch(() => null))?.cliente?.online ?? null,
+    );
+    sumidos.forEach((s, i) => {
+      const o: any = s.onu;
+      const c = s.cpe as CpeDevice;
+      const v = vereditoSumido(s.casouPor, pppoe[i]);
+      const nome = o.service_cliente || c.subscriberName || c.pppoeUsername || 'Assinante';
+      alertas.push({
+        id: `sem-acs-${c.id}`,
+        tipo: 'roteador_sem_acs',
+        severidade: v.gravidade,
+        clienteNome: nome,
+        login: o.service_login || c.pppoeUsername || '-',
+        contrato: o.service_contrato || o.contrato,
+        equipamento: `${c.manufacturer} ${c.modelName} (sem contato desde ${c.lastInform ? new Date(c.lastInform).toLocaleString('pt-BR', { timeZone: 'America/Sao_Paulo' }) : '-'})`,
+        cpeId: c.id,
+        sinalRxDbm: o.info_rx ? parseFloat(o.info_rx) : null,
+        sinalOltRxDbm: o.info_olt_rx ? parseFloat(o.info_olt_rx) : null,
+        oltNome: o.olt_name,
+        slot: o.slot,
+        pon: o.pon,
+        cto: o.cto,
+        ctoPorta: o.ctoport,
+        diagnostico: v.diagnostico,
+        acaoSugerida: v.acao,
+        levarEmCampo: v.evitar,
+        mensagemClienteSugerida: pppoe[i] === true
+          ? ''
+          : `Olá ${nome}! Vimos que o seu roteador parou de responder, mas a fibra está funcionando. Pode tirar o roteador da tomada por 10 segundos e ligar de novo? Confira também se o cabo entre os aparelhos está bem encaixado.`,
+        identificadoEm: c.lastInform || agora,
+      });
+    });
+
+    // 7. Avalia CPEs do ACS (Wi-Fi e saturação)
     for (const c of cpes) {
       if (c.wifi && c.wifi.length > 0) {
         for (const w of c.wifi) {

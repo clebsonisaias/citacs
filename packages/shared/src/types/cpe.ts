@@ -167,7 +167,9 @@ export type TipoAlertaRadar =
   /** Só a subida ruim (Rx na OLT): laser da ONU fraco. */
   | 'subida_fraca'
   /** Muitas ONUs da mesma PON com a perda no mesmo sentido: módulo da PON na OLT. */
-  | 'modulo_pon';
+  | 'modulo_pon'
+  /** ONU online na OLT, mas o roteador parou de falar com o ACS. */
+  | 'roteador_sem_acs';
 
 export interface AlertaRadarPreditivo {
   id: string;
