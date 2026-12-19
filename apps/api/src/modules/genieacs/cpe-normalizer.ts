@@ -38,6 +38,21 @@ export function estaOnline(p: Params, lastInform: string | null | undefined, ago
   return agora - new Date(lastInform).getTime() < janelaMs;
 }
 
+/**
+ * Parâmetro que carrega segredo (senha Wi-Fi/PPPoE, do ACS, WEP/PSK). O nome
+ * varia por fabricante/dialeto, então casa pelo trecho final do caminho.
+ * Username NÃO é segredo e continua visível (é a chave de busca do suporte).
+ */
+const SEGREDO_RE = /(password|passphrase|presharedkey|wepkey|psk|secret|credential)/i;
+export function ehParametroSecreto(caminho: string): boolean {
+  return SEGREDO_RE.test(caminho.split('.').at(-1) ?? '');
+}
+
+/** Lista plana pronta para sair da API: segredo vira "(oculto)", o resto intacto. */
+export function redigirSegredos(flat: Array<[string, string, boolean]>): Array<[string, string, boolean]> {
+  return flat.map(([caminho, valor, gravavel]) => [caminho, ehParametroSecreto(caminho) && valor ? '(oculto)' : valor, gravavel]);
+}
+
 export function paramsDeGenie(raw: any): Params {
   const p: Params = {};
   for (const [k, v] of achatarGenie(raw)) p[k] = v;

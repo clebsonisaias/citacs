@@ -111,6 +111,16 @@ export function confere(b: Busca, cpe: { serialNumber?: string; pppoeUsername?: 
   return cpe.ipAddress === b.valor;
 }
 
+/**
+ * Login/IP repetido em dois roteadores é ambíguo: nunca escolher o primeiro
+ * (mostraria/alteraria o roteador de outra pessoa). Devolve o único ou o motivo.
+ */
+export function escolherUnico<T>(achados: T[]): { unico: T } | { erro: 'nenhum' | 'ambiguo' } {
+  if (achados.length === 0) return { erro: 'nenhum' };
+  if (achados.length > 1) return { erro: 'ambiguo' };
+  return { unico: achados[0] };
+}
+
 /** Campos que saem para outro sistema. Lista fechada: o que não está aqui não sai. */
 export function projetar(
   cpe: {

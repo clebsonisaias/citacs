@@ -23,7 +23,7 @@ import { GenieacsService } from '../genieacs/genieacs.service';
 import { CpeService } from '../cpe/cpe.service';
 import { diagnosticar } from '../genieacs/diagnostico';
 import { IntegracaoGuard } from './integracao.guard';
-import { confere, consultaNbi, INTEGRACAO_ESCRITA_MAX, lerBusca, nomeAtendente, projetar, sistemaPodeEscrever } from './integracao-util';
+import { confere, consultaNbi, escolherUnico, INTEGRACAO_ESCRITA_MAX, lerBusca, nomeAtendente, projetar, sistemaPodeEscrever } from './integracao-util';
 
 /** Corpo validado no servidor (o ValidationPipe global recusa o que fugir disto e descarta campo extra). */
 class AlterarWifiIntegracaoDto {
@@ -84,17 +84,18 @@ export class IntegracaoController {
       const r = await this.genie.getDeviceComParams(id);
       if (r && confere(busca, r.cpe, id.split('-').at(-1))) achados.push(r);
     }
-    if (achados.length === 0) {
+    const escolha = escolherUnico(achados);
+    if ('erro' in escolha && escolha.erro === 'nenhum') {
       registrar(null, 'ok', { encontrado: false });
       throw new NotFoundException('Nenhum roteador no ACS para este cliente');
     }
-    if (achados.length > 1) {
+    if ('erro' in escolha) {
       // IP com CGNAT ou login repetido: devolver o primeiro mostraria o roteador de outra pessoa.
       registrar(null, 'erro', { motivo: 'ambiguo', candidatos: achados.length });
       throw new ConflictException('Mais de um roteador casa com a busca; use o serial');
     }
 
-    const { cpe, params } = achados[0];
+    const { cpe, params } = escolha.unico;
     let diag = null;
     try {
       diag = diagnosticar(params, { online: cpe.online, ultimoInform: cpe.lastInform });
@@ -221,8 +222,10 @@ export class IntegracaoController {
       if (r && confere(busca, r.cpe, id.split('-').at(-1))) achados.push(r.cpe);
     }
     // Login repetido em dois roteadores: alterar o primeiro poderia mexer no de outra pessoa.
-    if (achados.length > 1) throw new ConflictException('Mais de um roteador com este login no ACS; altere pelo painel do CITacs');
-    if (achados.length === 1) return achados[0];
+    const escolha = escolherUnico(achados);
+    if ('erro' in escolha && escolha.erro === 'ambiguo')
+      throw new ConflictException('Mais de um roteador com este login no ACS; altere pelo painel do CITacs');
+    if ('unico' in escolha) return escolha.unico;
 
     throw new NotFoundException(`Roteador do cliente ${login} não localizado no ACS`);
   }

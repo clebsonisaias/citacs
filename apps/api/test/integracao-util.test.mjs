@@ -76,7 +76,7 @@ test('nome do atendente: curto e sem caractere de controle', () => {
   assert.equal(nomeAtendente(undefined), null);
 });
 
-import { sistemaPodeEscrever } from '../src/modules/integracao/integracao-util.ts';
+import { sistemaPodeEscrever, escolherUnico } from '../src/modules/integracao/integracao-util.ts';
 
 test('escrita por integração: a chave do GenieACS nunca altera roteador', () => {
   assert.equal(sistemaPodeEscrever('genieacs', undefined), false);
@@ -89,4 +89,10 @@ test('escrita por integração: sem lista vale qualquer outra; com lista, só as
   assert.equal(sistemaPodeEscrever('atendehub', ''), true);
   assert.equal(sistemaPodeEscrever('atendehub', 'atendehub, citchat'), true);
   assert.equal(sistemaPodeEscrever('outro', 'atendehub,citchat'), false);
+});
+
+test('login duplicado: dois roteadores com o mesmo login é ambíguo, nunca o primeiro', () => {
+  assert.deepEqual(escolherUnico([]), { erro: 'nenhum' });
+  assert.deepEqual(escolherUnico([{ id: 'a' }]), { unico: { id: 'a' } });
+  assert.deepEqual(escolherUnico([{ id: 'a' }, { id: 'b' }]), { erro: 'ambiguo' });
 });

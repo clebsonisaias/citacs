@@ -2,7 +2,7 @@ import { BadRequestException, Injectable, Logger, NotFoundException } from '@nes
 import { ConfigService } from '@nestjs/config';
 import axios, { AxiosInstance } from 'axios';
 import { CpeDevice, OpticalPower, LanDevice, PingDiagnosticResult } from '@citacs/shared';
-import { achatarGenie, caminhosWifi, detectarDataModel, estaOnline, indicesWifi, normalizarParams, paramsDeGenie } from './cpe-normalizer';
+import { achatarGenie, caminhosWifi, detectarDataModel, estaOnline, indicesWifi, normalizarParams, paramsDeGenie, redigirSegredos } from './cpe-normalizer';
 
 @Injectable()
 export class GenieacsService {
@@ -57,7 +57,8 @@ export class GenieacsService {
         const sn = String(raw.DeviceID?.SerialNumber?._value || '');
         const pppoe = String(raw.InternetGatewayDevice?.WANDevice?.['1']?.WANConnectionDevice?.['1']?.WANPPPConnection?.['1']?.Username?._value || '');
         if (id.toUpperCase().includes('CLAUDE') || sn.toUpperCase().includes('CLAUDE') || pppoe.toUpperCase().includes('CLAUDE')) {
-          this.client.delete(`/devices/${encodeURIComponent(id)}`).catch(() => {});
+          // Aparelho de teste fica fora da lista, mas GET nunca apaga: excluir é
+          // ação de admin auditada (DELETE /cpes/:id), não efeito colateral de leitura.
           return false;
         }
         return true;
@@ -200,12 +201,15 @@ export class GenieacsService {
   }
 
   /**
-   * Obtém todos os parâmetros em formato plano [caminho, valor, gravável]
+   * Obtém todos os parâmetros em formato plano [caminho, valor, gravável].
+   * Segredos (senha Wi-Fi/PPPoE/ACS) saem redigidos para QUALQUER perfil:
+   * a rota é de leitura e não há auditoria de "viu a senha" — quem precisa
+   * trocar senha usa a rota de escrita, sem precisar ler a atual.
    */
   async getDeviceParametersFlat(deviceId: string): Promise<Array<[string, string, boolean]>> {
     const raw = await this.client.get(`/devices/${encodeURIComponent(deviceId)}`);
     if (!raw.data) return [];
-    return achatarGenie(raw.data);
+    return redigirSegredos(achatarGenie(raw.data));
   }
 
   /**

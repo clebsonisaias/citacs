@@ -1,7 +1,7 @@
 // node --test test/  (Node >= 22.18 roda o .ts importado direto, sem build)
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { paramsDeGenie, normalizarParams, normalizarDbm, indicesWifi, caminhosWifi, estaOnline } from '../src/modules/genieacs/cpe-normalizer.ts';
+import { paramsDeGenie, normalizarParams, normalizarDbm, indicesWifi, caminhosWifi, estaOnline, achatarGenie, redigirSegredos, ehParametroSecreto } from '../src/modules/genieacs/cpe-normalizer.ts';
 
 // Monta o JSON aninhado do GenieACS ({ a: { b: { _value } } }) a partir de caminho→valor.
 function genie(flat) {
@@ -101,4 +101,23 @@ test('online: usa 2 intervalos de inform do roteador, 30 min se não souber', ()
   assert.equal(estaOnline({}, ha(31), agora), false);
   assert.equal(estaOnline({ 'InternetGatewayDevice.ManagementServer.PeriodicInformInterval': '0' }, ha(29), agora), true);
   assert.equal(estaOnline(p900, undefined, agora), false);
+});
+
+test('segredos: parâmetros crus saem redigidos, Username e SSID continuam visíveis', () => {
+  const igd = 'InternetGatewayDevice';
+  const flat = redigirSegredos(achatarGenie(genie({
+    [`${igd}.LANDevice.1.WLANConfiguration.1.SSID`]: 'NetGo_Casa',
+    [`${igd}.LANDevice.1.WLANConfiguration.1.PreSharedKey.1.KeyPassphrase`]: 'senha-wifi',
+    [`${igd}.LANDevice.1.WLANConfiguration.1.KeyPassphrase`]: 'senha-wifi',
+    [`${igd}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username`]: 'cliente@netgo',
+    [`${igd}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Password`]: 'senha-pppoe',
+    [`${igd}.ManagementServer.ConnectionRequestPassword`]: 'senha-acs',
+    'Device.WiFi.AccessPoint.1.Security.KeyPassphrase': 'senha-181',
+    'Device.PPP.Interface.1.Username': 'cliente2',
+  })));
+  const mapa = Object.fromEntries(flat.map(([k, v]) => [k, v]));
+  assert.equal(mapa[`${igd}.LANDevice.1.WLANConfiguration.1.SSID`], 'NetGo_Casa');
+  assert.equal(mapa[`${igd}.WANDevice.1.WANConnectionDevice.1.WANPPPConnection.1.Username`], 'cliente@netgo');
+  for (const [k, v] of flat) if (ehParametroSecreto(k)) assert.equal(v, '(oculto)', k);
+  assert.ok(!JSON.stringify(flat).includes('senha-'));
 });
